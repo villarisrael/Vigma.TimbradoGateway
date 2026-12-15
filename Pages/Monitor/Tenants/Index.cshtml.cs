@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
@@ -78,16 +78,17 @@ public class IndexModel : PageModel
         }).ToList();
     }
 
-    public async Task<IActionResult> OnPostToggleActivoAsync(long id)
+    public async Task<IActionResult> OnPostToggleActivoAsync(int id)
     {
+        // Tenant.Id es int: FindAsync con long lanza "key type mismatch"
         var tenant = await _db.Tenants.FindAsync(id);
-        if (tenant == null) return NotFound();
+        if (tenant == null) return NotFound(new { ok = false, mensaje = "Tenant no encontrado" });
 
         tenant.Activo = !tenant.Activo;
-        tenant.actualizado_utc = HoraMexico(); // si tienes campo
+        tenant.actualizado_utc = HoraMexico();
         await _db.SaveChangesAsync();
 
-        return RedirectToPage(); // o RedirectToPage(new { ... filtros ... })
+        return new JsonResult(new { ok = true, activo = tenant.Activo });
     }
 
     public async Task<IActionResult> OnPostToggleModoPruebaAsync(long id)

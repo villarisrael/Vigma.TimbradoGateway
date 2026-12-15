@@ -331,11 +331,20 @@ public sealed class TimbradoService : ITimbradoService
         if (string.IsNullOrWhiteSpace(cert.CerPath) || string.IsNullOrWhiteSpace(cert.KeyPath))
             throw new ArgumentException("El certificado no tiene cer_path/key_path configurado.");
 
-        Console.WriteLine($"[CERT] RFC={cert.RFC} CER={cert.CerPath} KEY={cert.KeyPath}");
+        // MultiFacturas espera el .cer y el .key en formato DER (base64), no el PEM.
+        var cerDerPath = ResolverDerPath(cert.CerPath, cert.RFC, ".cer");
+        var keyDerPath = ResolverDerPath(cert.KeyPath, cert.RFC, ".key");
+
+        if (cerDerPath is null || keyDerPath is null)
+            throw new ArgumentException(
+                $"No se localizaron los archivos .cer/.key del certificado {cert.RFC} en el servidor " +
+                $"(cer_path={cert.CerPath}, key_path={cert.KeyPath}). Vuelve a cargar el certificado del tenant.");
+
+        Console.WriteLine($"[CERT] RFC={cert.RFC} CER={cerDerPath} KEY={keyDerPath}");
 
 
-        var cerBytes = await File.ReadAllBytesAsync(cert.CerPath, ct);
-        var keyBytes = await File.ReadAllBytesAsync(cert.KeyPath, ct);
+        var cerBytes = await File.ReadAllBytesAsync(cerDerPath, ct);
+        var keyBytes = await File.ReadAllBytesAsync(keyDerPath, ct);
 
         var cerB64 = Convert.ToBase64String(cerBytes);
         var keyB64 = Convert.ToBase64String(keyBytes);
@@ -600,6 +609,14 @@ public sealed class TimbradoService : ITimbradoService
             throw new ArgumentException($"El JSON enviado no es válido: {ex.Message}");
         }
 
+        // 1.1) Normalizar espacios en todos los textos (dobles espacios, tabs, NBSP,
+        //      saltos de línea...). Excluye "conf" y "PAC", que se inyectan después.
+        JsonCfdiSanitizer.Sanitize(jobj);
+
+        // 1.2) Carta Porte: si viene en formato "plano" (Ubicaciones, Domicilio, atributos
+        //      directos) se convierte al formato "atrs" que espera la API JSON de MF.
+        CartaPorteMfAdapter.Adaptar(jobj);
+
         // 2) Extraer RFC del emisor para identificar el tenant
         var rfcEmisor = jobj["emisor"]?["rfc"]?.Value<string>()?.Trim();
         if (string.IsNullOrWhiteSpace(rfcEmisor))
@@ -643,8 +660,17 @@ public sealed class TimbradoService : ITimbradoService
         if (string.IsNullOrWhiteSpace(cert.CerPath) || string.IsNullOrWhiteSpace(cert.KeyPath))
             throw new ArgumentException("El certificado del tenant no tiene cer_path / key_path configurado.");
 
-        var cerBytes = await File.ReadAllBytesAsync(cert.CerPath, ct);
-        var keyBytes = await File.ReadAllBytesAsync(cert.KeyPath, ct);
+        // MultiFacturas espera el .cer y el .key en formato DER (base64), no el PEM.
+        var cerDerPath = ResolverDerPath(cert.CerPath, cert.RFC, ".cer");
+        var keyDerPath = ResolverDerPath(cert.KeyPath, cert.RFC, ".key");
+
+        if (cerDerPath is null || keyDerPath is null)
+            throw new ArgumentException(
+                $"No se localizaron los archivos .cer/.key del certificado {cert.RFC} en el servidor " +
+                $"(cer_path={cert.CerPath}, key_path={cert.KeyPath}). Vuelve a cargar el certificado del tenant.");
+
+        var cerBytes = await File.ReadAllBytesAsync(cerDerPath, ct);
+        var keyBytes = await File.ReadAllBytesAsync(keyDerPath, ct);
         var cerB64   = Convert.ToBase64String(cerBytes);
         var keyB64   = Convert.ToBase64String(keyBytes);
 
@@ -861,11 +887,9 @@ public sealed class TimbradoService : ITimbradoService
         // 2) Resolver tenant + certificado
         var (tenant, cert) = await _tenantCfg.GetByApiKeyAsync(apiKey, rfcEmisor);
 
-        // 3) Validar que el tenant use FacturaLO
-        if (!tenant.PacProveedor.Equals("facturalo", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(
-                "El endpoint /xml solo está disponible para tenants con pac_proveedor = 'facturalo'. " +
-                $"Este tenant usa '{tenant.PacProveedor}'.");
+        // 3) El endpoint /xml SIEMPRE timbra con FacturaLO PLUS, sin importar
+        //    el pac_proveedor del tenant (MultiFacturas no recibe XML sin sello).
+        //    Solo se requiere que el tenant tenga la API Key de FacturaLO.
 
         var apikeyXml = tenant.PacApikeyFacturaloActiva;
         if (string.IsNullOrWhiteSpace(apikeyXml))
@@ -878,6 +902,9 @@ public sealed class TimbradoService : ITimbradoService
             throw new InvalidOperationException("El certificado no tiene key_pem_path configurado.");
 
         var keyPem = await File.ReadAllTextAsync(cert.KeyPemPath, ct);
+
+        // 4.1) Agregar NoCertificado y Certificado del CSD del tenant si el XML no los trae
+        xmlSinSello = _xmlBuilder.InyectarCertificado(xmlSinSello, cert);
 
         // 5) Llamar a FacturaLO — timbrarConSello (ellos sellan y timbran)
         var flResp = await _facturalo.TimbrarConSelloAsync(
@@ -993,6 +1020,54 @@ public sealed class TimbradoService : ITimbradoService
     }
 
     /// <summary>
+    /// Resuelve la ruta del .cer o del .key en formato DER, que es lo que espera
+    /// MultiFacturas en [conf] cer= / key= (base64 del DER, NO del PEM).
+    ///
+    /// Tolera certificados guardados por versiones anteriores de la pantalla de
+    /// edición, que dejaban cer_path/key_path apuntando al .pem y escribían los
+    /// originales en disco como "original.cer" / "original.key".
+    /// </summary>
+    /// <param name="pathBd">Ruta tal como está guardada en la BD (cer_path / key_path).</param>
+    /// <param name="rfc">RFC del emisor, usado para la convención {RFC}.cer / {RFC}.key.</param>
+    /// <param name="extension">".cer" o ".key".</param>
+    private static string? ResolverDerPath(string? pathBd, string? rfc, string extension)
+    {
+        // 1) La ruta de BD, si NO es un .pem y el archivo existe
+        if (!string.IsNullOrWhiteSpace(pathBd)
+            && !pathBd.EndsWith(".pem", StringComparison.OrdinalIgnoreCase)
+            && File.Exists(pathBd))
+            return pathBd;
+
+        var dir = string.IsNullOrWhiteSpace(pathBd) ? null : Path.GetDirectoryName(pathBd);
+
+        if (!string.IsNullOrWhiteSpace(dir))
+        {
+            // 2) Convención actual: {dir}/{RFC}.cer | {RFC}.key
+            if (!string.IsNullOrWhiteSpace(rfc))
+            {
+                var byRfc = Path.Combine(dir!, rfc! + extension);
+                if (File.Exists(byRfc)) return byRfc;
+            }
+
+            // 3) Convención anterior de la pantalla de edición: {dir}/original.cer | original.key
+            var original = Path.Combine(dir!, "original" + extension);
+            if (File.Exists(original)) return original;
+        }
+
+        // 4) Quitar el sufijo .pem de la ruta de BD: {RFC}.cer.pem -> {RFC}.cer
+        if (!string.IsNullOrWhiteSpace(pathBd)
+            && pathBd.EndsWith(".pem", StringComparison.OrdinalIgnoreCase))
+        {
+            var sinPem = pathBd[..^4];
+            if (File.Exists(sinPem)) return sinPem;
+        }
+
+        // 5) Sin DER localizable. Devolvemos null para que el caller responda
+        //    un error claro en vez de reventar con FileNotFoundException (HTTP 500).
+        return null;
+    }
+
+    /// <summary>
     /// Resuelve la ruta del archivo .key.pem del certificado, con varios fallbacks
     /// pensados para certificados ya cargados antes de que se persistiera key_pem_path.
     /// Convención del proyecto: junto al .key existe el .key.pem, y/o existe en
@@ -1034,15 +1109,21 @@ public sealed class TimbradoService : ITimbradoService
 
     private static string? ExtraerRfcEmisorDelXml(string xml)
     {
+        System.Xml.Linq.XDocument doc;
         try
         {
-            var doc    = System.Xml.Linq.XDocument.Parse(xml);
-            var emisor = doc.Descendants()
-                            .FirstOrDefault(e => e.Name.LocalName.Equals("Emisor",
-                                StringComparison.OrdinalIgnoreCase));
-            return emisor?.Attribute("Rfc")?.Value?.Trim();
+            doc = System.Xml.Linq.XDocument.Parse(xml);
         }
-        catch { return null; }
+        catch (System.Xml.XmlException ex)
+        {
+            // XML mal formado (p. ej. prefijo sin declarar): reportar el error real
+            throw new ArgumentException($"El XML no está bien formado: {ex.Message}");
+        }
+
+        var emisor = doc.Descendants()
+                        .FirstOrDefault(e => e.Name.LocalName.Equals("Emisor",
+                            StringComparison.OrdinalIgnoreCase));
+        return emisor?.Attribute("Rfc")?.Value?.Trim();
     }
 
     private static string? ExtraerUuidDelXmlTimbrado(string xml)

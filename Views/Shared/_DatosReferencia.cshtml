@@ -1,0 +1,93 @@
+@model string
+@*
+    Tarjeta "Datos de referencia": muestra la columna Adicionales (JSON plano clave → valor)
+    como campos legibles. Se usa en el detalle de Timbrado y en el detalle de Error.
+    Uso: <partial name="_DatosReferencia" model="Model.Adicionales ?? string.Empty" />
+*@
+@{
+    var campos = new List<KeyValuePair<string, string>>();
+    string? crudo = null;
+
+    if (!string.IsNullOrWhiteSpace(Model))
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(Model);
+            if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                foreach (var p in doc.RootElement.EnumerateObject())
+                {
+                    var valor = p.Value.ValueKind == System.Text.Json.JsonValueKind.String
+                        ? p.Value.GetString() ?? ""
+                        : p.Value.GetRawText();
+                    campos.Add(new KeyValuePair<string, string>(p.Name, valor));
+                }
+            }
+            else
+            {
+                crudo = Vigma.TimbradoGateway.Helpers.ContenidoFormatter.Formatear(Model);
+            }
+        }
+        catch
+        {
+            crudo = Model; // no es JSON: se muestra tal cual
+        }
+    }
+}
+
+<style>
+    .ref-card { margin-top: 0; }
+    .ref-title {
+        font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em;
+        color: #6c757d; padding: 0 0 8px 2px; margin: 0 0 4px 0;
+        border-bottom: 1px solid rgba(0,0,0,.08);
+        display: flex; justify-content: space-between; align-items: center;
+    }
+    .ref-fields {
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+        gap: 12px 20px; padding-top: 10px;
+    }
+    .ref-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .ref-label { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: #6c757d; }
+    .ref-value { font-size: 13px; font-weight: 500; word-break: break-word; font-family: monospace; }
+    .ref-empty { font-size: 13px; color: #adb5bd; padding-top: 10px; margin: 0; }
+    .ref-raw { margin: 10px 0 0; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+    .ref-copy { background: transparent; border: none; cursor: pointer; font-size: 11px; font-weight: 600; color: var(--color-primary); text-transform: none; letter-spacing: 0; }
+    [data-theme="dark"] .ref-title { color: #9090b0; border-bottom-color: rgba(255,255,255,.07); }
+    [data-theme="dark"] .ref-label { color: #9090b0; }
+    [data-theme="dark"] .ref-value { color: #e0e0f0; }
+</style>
+
+<div class="errores-ring-card ref-card" id="referencia">
+    <p class="ref-title">
+        <span><i class="bi bi-tags"></i> Datos de referencia</span>
+        @if (!string.IsNullOrWhiteSpace(Model))
+        {
+            <button type="button" class="ref-copy" data-ref="@Model"
+                    onclick="navigator.clipboard.writeText(this.dataset.ref)">
+                <i class="bi bi-clipboard"></i> Copiar
+            </button>
+        }
+    </p>
+
+    @if (campos.Count > 0)
+    {
+        <div class="ref-fields">
+            @foreach (var c in campos)
+            {
+                <div class="ref-field">
+                    <span class="ref-label">@c.Key</span>
+                    <span class="ref-value">@(string.IsNullOrWhiteSpace(c.Value) ? "—" : c.Value)</span>
+                </div>
+            }
+        </div>
+    }
+    else if (!string.IsNullOrWhiteSpace(crudo))
+    {
+        <pre class="ref-raw">@crudo</pre>
+    }
+    else
+    {
+        <p class="ref-empty">No se enviaron datos de referencia (adicionales).</p>
+    }
+</div>

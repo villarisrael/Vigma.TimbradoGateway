@@ -154,7 +154,7 @@ public sealed class IniToMfRequestMapper
              factura = new Dictionary<string, object?>
             {
                 ["condicionesDePago"] = f.CondicionesDePago,
-                ["fecha_expedicion"] = f.FechaExpedicion ?? "AUTO",
+                ["fecha_expedicion"] = string.IsNullOrWhiteSpace(f.FechaExpedicion) ? "AUTO" : f.FechaExpedicion,
                 ["folio"] = f.Folio,
                 ["forma_pago"] = f.FormaPago,
                 ["LugarExpedicion"] = f.LugarExpedicion,
@@ -176,7 +176,7 @@ public sealed class IniToMfRequestMapper
             factura = new Dictionary<string, object?>
             {
      
-                ["fecha_expedicion"] = f.FechaExpedicion ?? "AUTO",
+                ["fecha_expedicion"] = string.IsNullOrWhiteSpace(f.FechaExpedicion) ? "AUTO" : f.FechaExpedicion,
                 ["folio"] = f.Folio,
                 ["forma_pago"] = f.FormaPago,
                 ["LugarExpedicion"] = f.LugarExpedicion,

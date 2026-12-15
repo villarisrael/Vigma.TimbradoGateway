@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.Text;
 
 
+using Vigma.TimbradoGateway.Helpers;
 using Vigma.TimbradoGateway.ViewModels.Errores;
 using Vigma.TimbradoGateway.ViewsModels.Errores;
 
@@ -50,16 +51,21 @@ namespace Vigma.TimbradoGateway.Controllers
             var row = ObtenerErrorPorId(id);
             if (row == null) return NotFound();
 
+            // Detecta JSON / XML / texto y deja el contenido listo para mostrar
+            var r = ContenidoFormatter.Procesar(row.Jsonenviado);
+            row.Formato        = r.Formato;
+            row.EsJsonValido   = r.EsValido;
+            row.JsonFormateado = r.Formateado;
+            row.ContenidoHtml  = r.Html;
+
             return View(row);
         }
 
         [HttpGet]
         public IActionResult VistaAdicionales(long id)
         {
-            var row = ObtenerErrorPorId(id);
-            if (row == null) return NotFound();
-
-            return View(row);
+            // Los adicionales ahora se muestran dentro del detalle (tarjeta "Datos de referencia")
+            return Redirect(Url.Action(nameof(VistaTimbradoError), new { id }) + "#referencia");
         }
 
         private List<SelectListItem> ObtenerTenants(int? seleccionado)
@@ -205,28 +211,18 @@ namespace Vigma.TimbradoGateway.Controllers
         public IActionResult GetJsonFormatted(long id)
         {
             var row = ObtenerErrorPorId(id);
-            if (row == null || string.IsNullOrEmpty(row.Jsonenviado))
-                return Json(new { error = "JSON no encontrado" });
+            if (row == null || string.IsNullOrWhiteSpace(row.Jsonenviado))
+                return Json(new { success = false, error = "Contenido no encontrado" });
 
-            try
+            var r = ContenidoFormatter.Procesar(row.Jsonenviado);
+            return Json(new
             {
-                var formateado = FormatearJson(row.Jsonenviado);
-                return Json(new
-                {
-                    success = true,
-                    jsonFormatted = formateado,
-                    esValido = true
-                });
-            }
-            catch (Exception ex)
-            {
-                return Json(new
-                {
-                    success = false,
-                    error = ex.Message,
-                    jsonRaw = row.Jsonenviado
-                });
-            }
+                success       = true,
+                formato       = r.Formato,          // json | xml | texto
+                esValido      = r.EsValido,
+                jsonFormatted = r.Formateado,
+                html          = r.Html
+            });
         }
 
         public IActionResult GetAdicionalesFormatted(long id)

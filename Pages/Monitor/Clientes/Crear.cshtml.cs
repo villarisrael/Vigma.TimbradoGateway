@@ -129,7 +129,7 @@ public class CrearModel : PageModel
         if (crearUsr)
         {
             var email = (UsuarioInput.Email ?? "").Trim().ToLowerInvariant();
-            var pwd   = UsuarioInput.Password ?? "";
+            var pwd   = (UsuarioInput.Password ?? "").Trim();
 
             if (string.IsNullOrWhiteSpace(email))
             {

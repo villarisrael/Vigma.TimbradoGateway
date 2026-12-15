@@ -27,13 +27,48 @@ public sealed class JsonMfToCfdiXmlBuilder
     private static readonly XNamespace NsCfdi  = "http://www.sat.gob.mx/cfd/4";
     private static readonly XNamespace NsXsi   = "http://www.w3.org/2001/XMLSchema-instance";
     private static readonly XNamespace NsPago  = "http://www.sat.gob.mx/Pagos20";
+    private static readonly XNamespace NsCartaPorte = "http://www.sat.gob.mx/CartaPorte31";
 
     private const string SchemaLocCfdi =
         "http://www.sat.gob.mx/cfd/4 http://www.sat.gob.mx/sitio_internet/cfd/4/cfdv40.xsd";
     private const string SchemaLocPago =
         "http://www.sat.gob.mx/Pagos20 http://www.sat.gob.mx/sitio_internet/cfd/Pagos/Pagos20.xsd";
+    private const string SchemaLocCartaPorte =
+        "http://www.sat.gob.mx/CartaPorte31 http://www.sat.gob.mx/sitio_internet/cfd/CartaPorte/CartaPorte31.xsd";
 
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+    /// <summary>
+    /// Para XML que llega ya armado (endpoint /xml): agrega NoCertificado y Certificado
+    /// del CSD del tenant al nodo cfdi:Comprobante si no vienen o vienen vacíos.
+    /// No modifica ningún otro atributo ni nodo.
+    /// </summary>
+    public string InyectarCertificado(string xmlSinSello, Certificado cert)
+    {
+        if (string.IsNullOrWhiteSpace(xmlSinSello)) throw new ArgumentException("XML vacío.", nameof(xmlSinSello));
+        if (cert is null) throw new ArgumentNullException(nameof(cert));
+
+        var doc = XDocument.Parse(xmlSinSello, LoadOptions.PreserveWhitespace);
+        var comp = doc.Root ?? throw new ArgumentException("El XML no tiene nodo raíz.");
+        if (comp.Name != NsCfdi + "Comprobante")
+            throw new ArgumentException("El nodo raíz debe ser cfdi:Comprobante (CFDI 4.0).");
+
+        var cambio = false;
+
+        if (string.IsNullOrWhiteSpace((string?)comp.Attribute("NoCertificado")))
+        {
+            comp.SetAttributeValue("NoCertificado", NormalizarNoCertificado(cert.NoCertificado));
+            cambio = true;
+        }
+
+        if (string.IsNullOrWhiteSpace((string?)comp.Attribute("Certificado")))
+        {
+            comp.SetAttributeValue("Certificado", LeerCertificadoEnBase64(ResolveCerPemPath(cert)));
+            cambio = true;
+        }
+
+        return cambio ? SerializeUtf8(doc) : xmlSinSello;
+    }
 
     /// <summary>
     /// Construye el XML CFDI 4.0 sin Sello a partir del JSON estilo MF.
@@ -50,9 +85,9 @@ public sealed class JsonMfToCfdiXmlBuilder
         var receptor = jsonMf["receptor"] as JObject ?? throw new ArgumentException("Falta nodo 'receptor' en el JSON.");
 
         var tipoComp = (factura.Value<string>("tipocomprobante") ?? "").Trim().ToUpperInvariant();
-        if (tipoComp is not ("I" or "E" or "P"))
+        if (tipoComp is not ("I" or "E" or "P" or "T"))
             throw new InvalidOperationException(
-                $"TipoDeComprobante '{tipoComp}' no soportado por FacturaLO en este builder. Soportados: I, E, P.");
+                $"TipoDeComprobante '{tipoComp}' no soportado por FacturaLO en este builder. Soportados: I, E, P, T.");
 
         // ── 1) Datos del certificado ─────────────────────────────────────────
         var noCertificado = NormalizarNoCertificado(cert.NoCertificado);
@@ -68,13 +103,19 @@ public sealed class JsonMfToCfdiXmlBuilder
             new XAttribute(XNamespace.Xmlns + "xsi",  NsXsi.NamespaceName)
         );
 
-        // Schema location (con o sin pagos20)
+        // Schema location (con o sin pagos20 / cartaporte31)
         var schemaLoc = SchemaLocCfdi;
         var hasPagos = tipoComp == "P" && jsonMf["pagos20"] is JObject;
+        var hasCartaPorte = jsonMf["cartaporte31"] is JObject;
         if (hasPagos)
         {
             comprobante.Add(new XAttribute(XNamespace.Xmlns + "pago20", NsPago.NamespaceName));
             schemaLoc = SchemaLocCfdi + " " + SchemaLocPago;
+        }
+        if (hasCartaPorte)
+        {
+            comprobante.Add(new XAttribute(XNamespace.Xmlns + "cartaporte31", NsCartaPorte.NamespaceName));
+            schemaLoc += " " + SchemaLocCartaPorte;
         }
         comprobante.Add(new XAttribute(NsXsi + "schemaLocation", schemaLoc));
 
@@ -83,23 +124,23 @@ public sealed class JsonMfToCfdiXmlBuilder
         AddAttrIfPresent(comprobante, "Serie",  factura.Value<string>("serie"));
         AddAttrIfPresent(comprobante, "Folio",  factura.Value<string>("folio"));
 
-        var fechaIso = ResolverFecha(factura.Value<string>("fecha_expedicion"));
+        var fechaIso = ResolverFecha(factura["fecha_expedicion"]);
         AddAttr(comprobante, "Fecha", fechaIso);
 
-        // FormaPago: requerido para I/E (cuando MetodoPago=PUE) y para Pagos suele ser opcional.
-        // Para no fallar, lo incluimos si viene.
-        AddAttrIfPresent(comprobante, "FormaPago", factura.Value<string>("forma_pago"));
+        // FormaPago: requerido para I/E (cuando MetodoPago=PUE). No aplica para P ni T.
+        if (tipoComp is "I" or "E")
+            AddAttrIfPresent(comprobante, "FormaPago", factura.Value<string>("forma_pago"));
 
         AddAttr(comprobante, "NoCertificado", noCertificado);
         AddAttr(comprobante, "Certificado",  certBase64);
 
         // CondicionesDePago (solo I/E)
-        if (tipoComp != "P")
+        if (tipoComp is "I" or "E")
             AddAttrIfPresent(comprobante, "CondicionesDePago", factura.Value<string>("condicionesDePago"));
 
         // Totales
-        // En P: SubTotal=0, Total=0 por regla del SAT
-        if (tipoComp == "P")
+        // En P y T: SubTotal=0, Total=0 por regla del SAT
+        if (tipoComp is "P" or "T")
         {
             AddAttr(comprobante, "SubTotal", "0");
         }
@@ -111,12 +152,14 @@ public sealed class JsonMfToCfdiXmlBuilder
                 AddAttr(comprobante, "Descuento", FmtMonto(descStr));
         }
 
-        AddAttr(comprobante, "Moneda", factura.Value<string>("moneda") ?? "MXN");
+        // Moneda: T usa "XXX" (sin valor monetario); P y demás usan lo que traigan
+        AddAttr(comprobante, "Moneda", factura.Value<string>("moneda") ?? (tipoComp == "T" ? "XXX" : "MXN"));
         var tc = factura.Value<string>("tipocambio");
-        if (!string.IsNullOrWhiteSpace(tc) && !string.Equals(factura.Value<string>("moneda"), "MXN", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(tc) && !string.Equals(factura.Value<string>("moneda"), "MXN", StringComparison.OrdinalIgnoreCase)
+            && tipoComp != "T") // T no lleva TipoCambio
             AddAttr(comprobante, "TipoCambio", FmtDecimal(tc, 6));
 
-        if (tipoComp == "P")
+        if (tipoComp is "P" or "T")
             AddAttr(comprobante, "Total", "0");
         else
             AddAttr(comprobante, "Total", FmtMonto(factura.Value<string>("total")));
@@ -124,8 +167,8 @@ public sealed class JsonMfToCfdiXmlBuilder
         AddAttr(comprobante, "TipoDeComprobante", tipoComp);
         AddAttr(comprobante, "Exportacion", factura.Value<string>("Exportacion") ?? factura.Value<string>("exportacion") ?? "01");
 
-        // MetodoPago: requerido para I/E
-        if (tipoComp != "P")
+        // MetodoPago: requerido para I/E. No aplica para P ni T.
+        if (tipoComp is "I" or "E")
             AddAttrIfPresent(comprobante, "MetodoPago", factura.Value<string>("metodo_pago"));
 
         AddAttrIfPresent(comprobante, "LugarExpedicion", factura.Value<string>("LugarExpedicion") ?? factura.Value<string>("lugarexpedicion"));
@@ -191,7 +234,7 @@ public sealed class JsonMfToCfdiXmlBuilder
         comprobante.Add(elConceptos);
 
         // ── 8) Impuestos globales (solo I/E) ──────────────────────────────────
-        if (tipoComp != "P" && jsonMf["impuestos"] is JObject impG && impG.HasValues)
+        if (tipoComp is "I" or "E" && jsonMf["impuestos"] is JObject impG && impG.HasValues)
         {
             var elImp = BuildImpuestosGlobales(impG);
             if (elImp.HasElements || elImp.HasAttributes)
@@ -203,6 +246,14 @@ public sealed class JsonMfToCfdiXmlBuilder
         {
             var elComplemento = new XElement(NsCfdi + "Complemento");
             elComplemento.Add(BuildPagos20(p20));
+            comprobante.Add(elComplemento);
+        }
+
+        // ── 9b) Complemento CartaPorte 3.1 ───────────────────────────────────
+        if (hasCartaPorte && jsonMf["cartaporte31"] is JObject cp31)
+        {
+            var elComplemento = new XElement(NsCfdi + "Complemento");
+            elComplemento.Add(BuildCartaPorte31(cp31));
             comprobante.Add(elComplemento);
         }
 
@@ -230,6 +281,19 @@ public sealed class JsonMfToCfdiXmlBuilder
             AddAttr(el, "Cantidad", "1");
             AddAttr(el, "ClaveUnidad", c.Value<string>("ClaveUnidad") ?? "ACT");
             AddAttr(el, "Descripcion", c.Value<string>("Descripcion") ?? "Pago");
+            AddAttr(el, "ValorUnitario", "0");
+            AddAttr(el, "Importe", "0");
+            AddAttr(el, "ObjetoImp", c.Value<string>("ObjetoImp") ?? "01");
+            return el;
+        }
+
+        // Para Traslado (CartaPorte): ValorUnitario=0, Importe=0, ObjetoImp=01
+        if (tipoComp == "T")
+        {
+            AddAttr(el, "Cantidad", c.Value<string>("Cantidad") ?? "1");
+            AddAttr(el, "ClaveUnidad", c.Value<string>("ClaveUnidad") ?? "E48");
+            AddAttrIfPresent(el, "Unidad", c.Value<string>("Unidad"));
+            AddAttr(el, "Descripcion", c.Value<string>("Descripcion") ?? "Servicio de traslado");
             AddAttr(el, "ValorUnitario", "0");
             AddAttr(el, "Importe", "0");
             AddAttr(el, "ObjetoImp", c.Value<string>("ObjetoImp") ?? "01");
@@ -399,11 +463,14 @@ public sealed class JsonMfToCfdiXmlBuilder
     {
         var el = new XElement(NsPago + "Pago");
 
-        AddAttr(el, "FechaPago", p.Value<string>("FechaPago") ?? "");
+        AddAttr(el, "FechaPago", FechaIso(p, "FechaPago"));
         AddAttr(el, "FormaDePagoP", p.Value<string>("FormaDePagoP") ?? "");
         AddAttr(el, "MonedaP", p.Value<string>("MonedaP") ?? "MXN");
-        if (!string.Equals(p.Value<string>("MonedaP"), "MXN", StringComparison.OrdinalIgnoreCase))
-            AddAttrIfPresent(el, "TipoCambioP", FmtDecimal(p.Value<string>("TipoCambioP"), 6));
+        // SAT: si MonedaP = MXN, TipoCambioP debe ser exactamente "1"
+        if (string.Equals(p.Value<string>("MonedaP") ?? "MXN", "MXN", StringComparison.OrdinalIgnoreCase))
+            AddAttr(el, "TipoCambioP", "1");
+        else
+            AddAttrIfPresent(el, "TipoCambioP", FmtTipoCambio(p.Value<string>("TipoCambioP"), 6));
         AddAttr(el, "Monto", FmtMonto(p.Value<string>("Monto")));
 
         AddAttrIfPresent(el, "NumOperacion", p.Value<string>("NumOperacion"));
@@ -475,8 +542,11 @@ public sealed class JsonMfToCfdiXmlBuilder
         AddAttr(el, "MonedaDR", d.Value<string>("MonedaDR") ?? "MXN");
 
         var monedaDR = d.Value<string>("MonedaDR") ?? "MXN";
-        if (!string.Equals(monedaDR, "MXN", StringComparison.OrdinalIgnoreCase))
-            AddAttrIfPresent(el, "EquivalenciaDR", FmtDecimal(d.Value<string>("EquivalenciaDR"), 10));
+        // SAT: si MonedaDR = MonedaP, EquivalenciaDR debe ser exactamente "1"
+        if (string.Equals(monedaDR, "MXN", StringComparison.OrdinalIgnoreCase))
+            AddAttr(el, "EquivalenciaDR", "1");
+        else
+            AddAttrIfPresent(el, "EquivalenciaDR", FmtTipoCambio(d.Value<string>("EquivalenciaDR"), 10));
 
         AddAttr(el, "NumParcialidad", d.Value<string>("NumParcialidad") ?? "1");
         AddAttr(el, "ImpSaldoAnt",    FmtMonto(d.Value<string>("ImpSaldoAnt")));
@@ -532,6 +602,434 @@ public sealed class JsonMfToCfdiXmlBuilder
         }
 
         return el;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  COMPLEMENTO CARTA PORTE 3.1
+    //  Ref XSD: http://www.sat.gob.mx/sitio_internet/cfd/CartaPorte/CartaPorte31.xsd
+    //  Soporta: Autotransporte (traslado nacional)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Construye el nodo cartaporte31:CartaPorte con Ubicaciones, Mercancias
+    /// (Autotransporte) y FiguraTransporte a partir de un JObject con la
+    /// estructura equivalente al SDK de MultiFacturas.
+    ///
+    /// Estructura JSON esperada (estilo MF / SDK):
+    /// {
+    ///   "atrs": { "TranspInternac":"No", "IdCCP":"...", "TotalDistRec":"..." },
+    ///   "Ubicacion": [
+    ///     { "atrs":{ "TipoUbicacion":"Origen", ... }, "domicilio":{ "Calle":"..", ... } },
+    ///     { "atrs":{ "TipoUbicacion":"Destino", ... }, "domicilio":{ ... } }
+    ///   ],
+    ///   "Mercancias": {
+    ///     "atrs": { "PesoBrutoTotal":"...", "NumTotalMercancias":"...", "UnidadPeso":"KGM" },
+    ///     "Mercancia": [
+    ///       { "atrs":{ "BienesTransp":"...", "Descripcion":"...", ... } }
+    ///     ],
+    ///     "Autotransporte": {
+    ///       "atrs": { "PermSCT":"...", "NumPermisoSCT":"..." },
+    ///       "IdentificacionVehicular": { "ConfigVehicular":"...", ... },
+    ///       "Seguros": { "AseguraRespCivil":"...", "PolizaRespCivil":"...", ... },
+    ///       "Remolques": [ { "SubTipoRem":"...", "Placa":"..." } ]
+    ///     }
+    ///   },
+    ///   "FiguraTransporte": {
+    ///     "TiposFigura": [
+    ///       { "atrs": { "TipoFigura":"01", "RFCFigura":"...", "NumLicencia":"...", "NombreFigura":"..." } }
+    ///     ]
+    ///   }
+    /// }
+    /// </summary>
+    private XElement BuildCartaPorte31(JObject cp)
+    {
+        var elCP = new XElement(NsCartaPorte + "CartaPorte",
+            new XAttribute("Version", "3.1"));
+
+        // ── Atributos raíz ────────────────────────────────────────────────────
+        var atrs = cp["atrs"] as JObject;
+        if (atrs != null)
+        {
+            AddAttr(elCP, "TranspInternac", atrs.Value<string>("TranspInternac") ?? "No");
+            AddAttrIfPresent(elCP, "EntradaSalidaMerc", atrs.Value<string>("EntradaSalidaMerc"));
+            AddAttrIfPresent(elCP, "PaisOrigenDestino", atrs.Value<string>("PaisOrigenDestino"));
+            AddAttrIfPresent(elCP, "ViaEntradaSalida", atrs.Value<string>("ViaEntradaSalida"));
+            AddAttrIfPresent(elCP, "TotalDistRec", atrs.Value<string>("TotalDistRec"));
+            AddAttrIfPresent(elCP, "IdCCP", atrs.Value<string>("IdCCP"));
+        }
+        else
+        {
+            AddAttr(elCP, "TranspInternac", "No");
+        }
+
+        // ── RegimenesAduaneros (opcional, para internacionales) ───────────────
+        if (cp["RegimenesAduaneros"] is JArray regsAdu && regsAdu.Count > 0)
+        {
+            var elRegs = new XElement(NsCartaPorte + "RegimenesAduaneros");
+            foreach (var ra in regsAdu.OfType<JObject>())
+            {
+                var elRa = new XElement(NsCartaPorte + "RegimenAduaneroCCP");
+                AddAttrIfPresent(elRa, "RegimenAduanero", ra.Value<string>("RegimenAduanero"));
+                elRegs.Add(elRa);
+            }
+            elCP.Add(elRegs);
+        }
+
+        // ── Ubicaciones ──────────────────────────────────────────────────────
+        var elUbicaciones = new XElement(NsCartaPorte + "Ubicaciones");
+        var ubicaciones = cp["Ubicacion"] as JArray
+                       ?? cp["Ubicaciones"] as JArray;
+
+        if (ubicaciones != null && ubicaciones.Count > 0)
+        {
+            // Ordenar: Origen primero, Destino después (como espera el XSD)
+            var ubList = ubicaciones.OfType<JObject>().ToList();
+            var origenes = ubList.Where(u =>
+                string.Equals(GetAtrsValue(u, "TipoUbicacion"), "Origen", StringComparison.OrdinalIgnoreCase));
+            var destinos = ubList.Where(u =>
+                string.Equals(GetAtrsValue(u, "TipoUbicacion"), "Destino", StringComparison.OrdinalIgnoreCase));
+
+            foreach (var u in origenes.Concat(destinos))
+            {
+                elUbicaciones.Add(BuildUbicacion(u));
+            }
+        }
+        elCP.Add(elUbicaciones);
+
+        // ── Mercancias ───────────────────────────────────────────────────────
+        var mercObj = cp["Mercancias"] as JObject;
+        if (mercObj != null)
+        {
+            elCP.Add(BuildMercancias(mercObj));
+        }
+
+        // ── FiguraTransporte ─────────────────────────────────────────────────
+        var figObj = cp["FiguraTransporte"] as JObject;
+        if (figObj != null)
+        {
+            elCP.Add(BuildFiguraTransporte(figObj));
+        }
+
+        return elCP;
+    }
+
+    /// <summary>
+    /// Obtiene un valor de un sub-JObject "atrs" o directamente del nodo.
+    /// Soporta la estructura { "atrs": { "key": "val" } } del SDK de MF.
+    /// </summary>
+    private static string? GetAtrsValue(JObject obj, string key)
+    {
+        // Primero buscar en sub-nodo "atrs" (formato SDK MF)
+        if (obj["atrs"] is JObject a)
+        {
+            var v = a.Value<string>(key);
+            if (v != null) return v;
+        }
+        // Fallback: atributo directo (formato JSON plano)
+        return obj.Value<string>(key);
+    }
+
+    private XElement BuildUbicacion(JObject u)
+    {
+        var el = new XElement(NsCartaPorte + "Ubicacion");
+
+        var atrs = u["atrs"] as JObject ?? u;
+
+        AddAttr(el, "TipoUbicacion", atrs.Value<string>("TipoUbicacion") ?? "");
+        AddAttrIfPresent(el, "IDUbicacion", atrs.Value<string>("IDUbicacion"));
+        AddAttr(el, "RFCRemitenteDestinatario", atrs.Value<string>("RFCRemitenteDestinatario") ?? "");
+        AddAttrIfPresent(el, "NombreRemitenteDestinatario", atrs.Value<string>("NombreRemitenteDestinatario"));
+        AddAttrIfPresent(el, "NumRegIdTrib", atrs.Value<string>("NumRegIdTrib"));
+        AddAttrIfPresent(el, "ResidenciaFiscal", atrs.Value<string>("ResidenciaFiscal"));
+        AddAttrIfPresent(el, "NumEstacion", atrs.Value<string>("NumEstacion"));
+        AddAttrIfPresent(el, "NombreEstacion", atrs.Value<string>("NombreEstacion"));
+        AddAttrIfPresent(el, "NavegacionTrafico", atrs.Value<string>("NavegacionTrafico"));
+        AddAttr(el, "FechaHoraSalidaLlegada", FechaIso(atrs, "FechaHoraSalidaLlegada"));
+        AddAttrIfPresent(el, "TipoEstacion", atrs.Value<string>("TipoEstacion"));
+        AddAttrIfPresent(el, "DistanciaRecorrida", atrs.Value<string>("DistanciaRecorrida"));
+
+        // Domicilio
+        var dom = u["domicilio"] as JObject ?? u["Domicilio"] as JObject;
+        if (dom != null)
+        {
+            var elDom = new XElement(NsCartaPorte + "Domicilio");
+            AddAttrIfPresent(elDom, "Calle", dom.Value<string>("Calle"));
+            AddAttrIfPresent(elDom, "NumeroExterior", dom.Value<string>("NumeroExterior"));
+            AddAttrIfPresent(elDom, "NumeroInterior", dom.Value<string>("NumeroInterior"));
+            AddAttrIfPresent(elDom, "Colonia", dom.Value<string>("Colonia"));
+            AddAttrIfPresent(elDom, "Localidad", dom.Value<string>("Localidad"));
+            AddAttrIfPresent(elDom, "Referencia", dom.Value<string>("Referencia"));
+            AddAttrIfPresent(elDom, "Municipio", dom.Value<string>("Municipio"));
+            AddAttr(elDom, "Estado", dom.Value<string>("Estado") ?? "");
+            AddAttr(elDom, "Pais", dom.Value<string>("Pais") ?? "MEX");
+            AddAttr(elDom, "CodigoPostal", dom.Value<string>("CodigoPostal") ?? "");
+            el.Add(elDom);
+        }
+
+        return el;
+    }
+
+    private XElement BuildMercancias(JObject mercObj)
+    {
+        var el = new XElement(NsCartaPorte + "Mercancias");
+
+        // Atributos de Mercancias
+        var atrs = mercObj["atrs"] as JObject ?? mercObj;
+        AddAttr(el, "PesoBrutoTotal", atrs.Value<string>("PesoBrutoTotal") ?? "0");
+        AddAttr(el, "UnidadPeso", atrs.Value<string>("UnidadPeso") ?? "KGM");
+        AddAttr(el, "NumTotalMercancias", atrs.Value<string>("NumTotalMercancias") ?? "0");
+        AddAttrIfPresent(el, "CargoPorTasacion", atrs.Value<string>("CargoPorTasacion"));
+        AddAttrIfPresent(el, "LogisticaInversaReworWorReworking", atrs.Value<string>("LogisticaInversaReworWorReworking"));
+
+        // Mercancia (items)
+        var mercancias = mercObj["Mercancia"] as JArray
+                      ?? mercObj["mercancias"] as JArray;
+
+        // Si viene como objetos indexados ("0", "1", ...) del SDK MF
+        if (mercancias == null)
+        {
+            mercancias = new JArray();
+            for (int i = 0; ; i++)
+            {
+                var item = mercObj[i.ToString()] as JObject;
+                if (item == null) break;
+                mercancias.Add(item);
+            }
+        }
+
+        foreach (var m in mercancias.OfType<JObject>())
+        {
+            el.Add(BuildMercancia(m));
+        }
+
+        // ── Autotransporte ───────────────────────────────────────────────────
+        var autoObj = mercObj["Autotransporte"] as JObject;
+        // También buscar dentro de la primera mercancía (formato SDK MF)
+        if (autoObj == null && mercancias.Count > 0)
+        {
+            autoObj = mercancias[0]?["Autotransporte"] as JObject;
+        }
+        if (autoObj != null)
+        {
+            el.Add(BuildAutotransporte(autoObj));
+        }
+
+        // ── TransporteMaritimo (futuro) ──────────────────────────────────────
+        // ── TransporteAereo (futuro) ─────────────────────────────────────────
+        // ── TransporteFerroviario (futuro) ───────────────────────────────────
+
+        return el;
+    }
+
+    private XElement BuildMercancia(JObject m)
+    {
+        var el = new XElement(NsCartaPorte + "Mercancia");
+
+        // Los atributos pueden venir dentro de "Mercancia" > "atrs" (formato SDK MF)
+        // o como { "atrs": { ... } } directamente
+        var innerMerc = m["Mercancia"] as JObject;
+        var atrs = innerMerc != null
+            ? (innerMerc["atrs"] as JObject ?? innerMerc)
+            : (m["atrs"] as JObject ?? m);
+
+        AddAttr(el, "BienesTransp", atrs.Value<string>("BienesTransp") ?? "");
+        AddAttrIfPresent(el, "ClaveSTCC", atrs.Value<string>("ClaveSTCC"));
+        AddAttr(el, "Descripcion", atrs.Value<string>("Descripcion") ?? "");
+        AddAttr(el, "Cantidad", FmtDecimal(atrs.Value<string>("Cantidad"), 6));
+        AddAttr(el, "ClaveUnidad", atrs.Value<string>("ClaveUnidad") ?? "");
+        AddAttrIfPresent(el, "Unidad", atrs.Value<string>("Unidad"));
+        AddAttrIfPresent(el, "Dimensiones", atrs.Value<string>("Dimensiones"));
+        AddAttrIfPresent(el, "MaterialPeligroso", atrs.Value<string>("MaterialPeligroso"));
+        AddAttrIfPresent(el, "CveMaterialPeligroso", atrs.Value<string>("CveMaterialPeligroso"));
+        AddAttrIfPresent(el, "Embalaje", atrs.Value<string>("Embalaje"));
+        AddAttrIfPresent(el, "DescripEmbalaje", atrs.Value<string>("DescripEmbalaje"));
+        AddAttr(el, "PesoEnKg", FmtDecimal(atrs.Value<string>("PesoEnKg") ?? atrs.Value<string>("PesoKg"), 3));
+        AddAttrIfPresent(el, "ValorMercancia", atrs.Value<string>("ValorMercancia"));
+        AddAttrIfPresent(el, "Moneda", atrs.Value<string>("Moneda"));
+        AddAttrIfPresent(el, "FraccionArancelaria", atrs.Value<string>("FraccionArancelaria"));
+        AddAttrIfPresent(el, "UUIDComercioExt", atrs.Value<string>("UUIDComercioExt"));
+        AddAttrIfPresent(el, "TipoMateria", atrs.Value<string>("TipoMateria"));
+        AddAttrIfPresent(el, "DescripcionMateria", atrs.Value<string>("DescripcionMateria"));
+
+        // ── DocumentacionAduanera ────────────────────────────────────────────
+        var srcDoc = innerMerc ?? m;
+        if (srcDoc["DocumentacionAduanera"] is JArray docs)
+        {
+            foreach (var d in docs.OfType<JObject>())
+            {
+                var elDoc = new XElement(NsCartaPorte + "DocumentacionAduanera");
+                CopyAttrsFromObject(elDoc, d,
+                    "TipoDocumento", "NumPedimento", "IdentDocAduanero",
+                    "RFCImpo", "FechaExpedicion");
+                el.Add(elDoc);
+            }
+        }
+
+        // ── GuiasIdentificacion ──────────────────────────────────────────────
+        if (srcDoc["GuiasIdentificacion"] is JArray guias)
+        {
+            foreach (var g in guias.OfType<JObject>())
+            {
+                var elGuia = new XElement(NsCartaPorte + "GuiasIdentificacion");
+                CopyAttrsFromObject(elGuia, g,
+                    "NumeroGuiaIdentificacion", "DescripGuiaIdentificacion", "PesoGuiaIdentificacion");
+                el.Add(elGuia);
+            }
+        }
+
+        // ── CantidadTransporta ───────────────────────────────────────────────
+        var ctArr = srcDoc["CantidadTransporta"] as JArray;
+        if (ctArr != null)
+        {
+            foreach (var ct in ctArr.OfType<JObject>())
+            {
+                var elCT = new XElement(NsCartaPorte + "CantidadTransporta");
+                AddAttr(elCT, "Cantidad", FmtDecimal(ct.Value<string>("Cantidad"), 6));
+                AddAttrIfPresent(elCT, "IDOrigen", ct.Value<string>("IDOrigen"));
+                AddAttrIfPresent(elCT, "IDDestino", ct.Value<string>("IDDestino"));
+                AddAttrIfPresent(elCT, "CvesTransporte", ct.Value<string>("CvesTransporte"));
+                el.Add(elCT);
+            }
+        }
+
+        // ── DetalleMercancia ─────────────────────────────────────────────────
+        if (srcDoc["DetalleMercancia"] is JObject detM)
+        {
+            var elDet = new XElement(NsCartaPorte + "DetalleMercancia");
+            CopyAttrsFromObject(elDet, detM,
+                "UnidadPesoMerc", "PesoBruto", "PesoNeto", "PesoTara",
+                "NumPiezas");
+            el.Add(elDet);
+        }
+
+        return el;
+    }
+
+    private XElement BuildAutotransporte(JObject auto)
+    {
+        var el = new XElement(NsCartaPorte + "Autotransporte");
+
+        var atrs = auto["atrs"] as JObject ?? auto;
+        AddAttr(el, "PermSCT", atrs.Value<string>("PermSCT") ?? "");
+        AddAttr(el, "NumPermisoSCT", atrs.Value<string>("NumPermisoSCT") ?? "");
+
+        // IdentificacionVehicular
+        var idVeh = auto["IdentificacionVehicular"] as JObject;
+        if (idVeh != null)
+        {
+            var elIdVeh = new XElement(NsCartaPorte + "IdentificacionVehicular");
+            AddAttr(elIdVeh, "ConfigVehicular", idVeh.Value<string>("ConfigVehicular") ?? "");
+            AddAttr(elIdVeh, "PesoBrutoVehicular", FmtDecimal(idVeh.Value<string>("PesoBrutoVehicular"), 2));
+            AddAttr(elIdVeh, "PlacaVM", idVeh.Value<string>("PlacaVM") ?? "");
+            AddAttr(elIdVeh, "AnioModeloVM", idVeh.Value<string>("AnioModeloVM") ?? "");
+            el.Add(elIdVeh);
+        }
+
+        // Seguros
+        var seguros = auto["Seguros"] as JObject;
+        if (seguros != null)
+        {
+            var elSeg = new XElement(NsCartaPorte + "Seguros");
+            AddAttr(elSeg, "AseguraRespCivil", seguros.Value<string>("AseguraRespCivil") ?? "");
+            AddAttr(elSeg, "PolizaRespCivil", seguros.Value<string>("PolizaRespCivil") ?? "");
+            AddAttrIfPresent(elSeg, "AseguraMedAmbiente", seguros.Value<string>("AseguraMedAmbiente"));
+            AddAttrIfPresent(elSeg, "PolizaMedAmbiente", seguros.Value<string>("PolizaMedAmbiente"));
+            AddAttrIfPresent(elSeg, "AseguraCarga", seguros.Value<string>("AseguraCarga"));
+            AddAttrIfPresent(elSeg, "PolizaCarga", seguros.Value<string>("PolizaCarga"));
+            AddAttrIfPresent(elSeg, "PrimaSeguro", seguros.Value<string>("PrimaSeguro"));
+            el.Add(elSeg);
+        }
+
+        // Remolques (máximo 2)
+        var remolques = auto["Remolques"] as JArray;
+        if (remolques != null && remolques.Count > 0)
+        {
+            var elRems = new XElement(NsCartaPorte + "Remolques");
+            foreach (var r in remolques.OfType<JObject>().Take(2))
+            {
+                var elR = new XElement(NsCartaPorte + "Remolque");
+                AddAttr(elR, "SubTipoRem", r.Value<string>("SubTipoRem") ?? "");
+                AddAttr(elR, "Placa", r.Value<string>("Placa") ?? "");
+                elRems.Add(elR);
+            }
+            el.Add(elRems);
+        }
+
+        return el;
+    }
+
+    private XElement BuildFiguraTransporte(JObject fig)
+    {
+        var el = new XElement(NsCartaPorte + "FiguraTransporte");
+
+        var tiposFigura = fig["TiposFigura"] as JArray;
+
+        // Formato SDK MF: TiposFigura es JObject con índices "0", "1", ...
+        if (tiposFigura == null && fig["TiposFigura"] is JObject tfObj)
+        {
+            tiposFigura = new JArray();
+            for (int i = 0; ; i++)
+            {
+                var item = tfObj[i.ToString()] as JObject;
+                if (item == null) break;
+                tiposFigura.Add(item);
+            }
+        }
+
+        if (tiposFigura != null)
+        {
+            foreach (var tf in tiposFigura.OfType<JObject>())
+            {
+                var elTF = new XElement(NsCartaPorte + "TiposFigura");
+
+                var atrs = tf["atrs"] as JObject ?? tf;
+                AddAttr(elTF, "TipoFigura", atrs.Value<string>("TipoFigura") ?? "");
+                AddAttrIfPresent(elTF, "RFCFigura", atrs.Value<string>("RFCFigura"));
+                AddAttrIfPresent(elTF, "NumLicencia", atrs.Value<string>("NumLicencia"));
+                AddAttrIfPresent(elTF, "NombreFigura", atrs.Value<string>("NombreFigura"));
+                AddAttrIfPresent(elTF, "NumRegIdTribFigura", atrs.Value<string>("NumRegIdTribFigura"));
+                AddAttrIfPresent(elTF, "ResidenciaFiscalFigura", atrs.Value<string>("ResidenciaFiscalFigura"));
+
+                // PartesTransporte (si aplica, ej. operador logístico)
+                if (tf["PartesTransporte"] is JArray partes)
+                {
+                    foreach (var pt in partes.OfType<JObject>())
+                    {
+                        var elPT = new XElement(NsCartaPorte + "PartesTransporte");
+                        CopyAttrsFromObject(elPT, pt, "ParteTransporte");
+                        elPT.Add(BuildDomicilioFigura(pt));
+                        elTF.Add(elPT);
+                    }
+                }
+
+                // Domicilio de la figura (opcional)
+                var domFig = tf["domicilio"] as JObject ?? tf["Domicilio"] as JObject;
+                if (domFig != null)
+                {
+                    elTF.Add(BuildDomicilioFigura(domFig));
+                }
+
+                el.Add(elTF);
+            }
+        }
+
+        return el;
+    }
+
+    private XElement BuildDomicilioFigura(JObject dom)
+    {
+        var elDom = new XElement(NsCartaPorte + "Domicilio");
+        AddAttrIfPresent(elDom, "Calle", dom.Value<string>("Calle"));
+        AddAttrIfPresent(elDom, "NumeroExterior", dom.Value<string>("NumeroExterior"));
+        AddAttrIfPresent(elDom, "NumeroInterior", dom.Value<string>("NumeroInterior"));
+        AddAttrIfPresent(elDom, "Colonia", dom.Value<string>("Colonia"));
+        AddAttrIfPresent(elDom, "Localidad", dom.Value<string>("Localidad"));
+        AddAttrIfPresent(elDom, "Referencia", dom.Value<string>("Referencia"));
+        AddAttrIfPresent(elDom, "Municipio", dom.Value<string>("Municipio"));
+        AddAttr(elDom, "Estado", dom.Value<string>("Estado") ?? "");
+        AddAttr(elDom, "Pais", dom.Value<string>("Pais") ?? "MEX");
+        AddAttr(elDom, "CodigoPostal", dom.Value<string>("CodigoPostal") ?? "");
+        return elDom;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -631,20 +1129,66 @@ public sealed class JsonMfToCfdiXmlBuilder
     // ─────────────────────────────────────────────────────────────────────────
     //  Helpers de fecha / formato
     // ─────────────────────────────────────────────────────────────────────────
-    private static string ResolverFecha(string? fechaIni)
+    /// <summary>
+    /// Hora actual del centro de México, sin depender de la zona horaria del servidor
+    /// (si el servidor está en UTC, DateTime.Now queda 6 h adelante y el PAC rechaza la fecha).
+    /// </summary>
+    private static DateTime AhoraMexico()
     {
-        // Si "AUTO" o vacío, generamos en hora local del servidor
+        foreach (var id in new[] { "America/Mexico_City", "Central Standard Time (Mexico)" })
+        {
+            try { return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById(id)); }
+            catch (TimeZoneNotFoundException) { }
+            catch (InvalidTimeZoneException) { }
+        }
+        return DateTime.UtcNow.AddHours(-6); // CDMX: UTC-6 fijo desde 2022 (sin horario de verano)
+    }
+
+    private static readonly string[] FormatosFecha =
+    {
+        "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", "yyyy-MM-dd'T'HH:mm",
+        "yyyy-MM-dd HH:mm:ss",   "yyyy-MM-dd HH:mm:ss.FFFFFFF",   "yyyy-MM-dd HH:mm",
+        "dd/MM/yyyy HH:mm:ss",   "dd/MM/yyyy H:mm:ss",            "dd/MM/yyyy HH:mm",
+        "dd/MM/yyyy hh:mm:ss tt","dd/MM/yyyy h:mm:ss tt",         "dd/MM/yyyy",
+        "yyyy-MM-dd"
+    };
+
+    /// <summary>
+    /// Devuelve la fecha del comprobante en formato t_FechaH (yyyy-MM-ddTHH:mm:ss).
+    /// - "AUTO" o vacío: hora actual del centro de México.
+    /// - Token fecha (JObject.Parse convierte los ISO a DateTime): se formatea directo.
+    /// - Texto: se aceptan ISO y dd/MM/yyyy (incluye "p. m." / "a. m." de es-MX).
+    /// </summary>
+    private static string ResolverFecha(JToken? tok)
+    {
+        if (tok != null && tok.Type == JTokenType.Date)
+        {
+            var v = ((JValue)tok).Value;
+            var dt0 = v is DateTimeOffset dto ? dto.DateTime : (DateTime)v!;
+            return dt0.ToString("yyyy-MM-dd'T'HH:mm:ss", Inv);
+        }
+
+        var fechaIni = tok == null || tok.Type == JTokenType.Null ? null : tok.ToString().Trim();
+
         if (string.IsNullOrWhiteSpace(fechaIni) ||
             string.Equals(fechaIni, "AUTO", StringComparison.OrdinalIgnoreCase))
         {
-            return DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss", Inv);
+            return AhoraMexico().ToString("yyyy-MM-dd'T'HH:mm:ss", Inv);
         }
 
-        // Si ya viene con formato ISO, respetar
-        if (DateTime.TryParse(fechaIni, Inv, DateTimeStyles.None, out var dt))
-            return dt.ToString("yyyy-MM-ddTHH:mm:ss", Inv);
+        // Normalizar "p. m." / "a. m." (es-MX) a PM / AM
+        var norm = fechaIni
+            .Replace("p. m.", "PM", StringComparison.OrdinalIgnoreCase)
+            .Replace("a. m.", "AM", StringComparison.OrdinalIgnoreCase)
+            .Replace("p.m.",  "PM", StringComparison.OrdinalIgnoreCase)
+            .Replace("a.m.",  "AM", StringComparison.OrdinalIgnoreCase)
+            .Replace('\u00A0', ' ').Replace('\u202F', ' ');
 
-        return fechaIni!;
+        if (DateTime.TryParseExact(norm, FormatosFecha, Inv, DateTimeStyles.AllowWhiteSpaces, out var dt))
+            return dt.ToString("yyyy-MM-dd'T'HH:mm:ss", Inv);
+
+        throw new ArgumentException(
+            $"fecha_expedicion '{fechaIni}' no tiene un formato válido. Use AUTO o yyyy-MM-ddTHH:mm:ss.");
     }
 
     private static string FmtMonto(string? raw)
@@ -653,6 +1197,13 @@ public sealed class JsonMfToCfdiXmlBuilder
         if (decimal.TryParse(raw, NumberStyles.Any, Inv, out var d))
             return Math.Round(d, 2, MidpointRounding.AwayFromZero).ToString("F2", Inv);
         return raw!;
+    }
+
+    /// <summary>Como FmtDecimal, pero un valor igual a 1 se emite como "1" (sin punto), como exige el SAT.</summary>
+    private static string FmtTipoCambio(string? raw, int decimales)
+    {
+        if (decimal.TryParse(raw, NumberStyles.Any, Inv, out var d) && d == 1m) return "1";
+        return FmtDecimal(raw, decimales);
     }
 
     private static string FmtDecimal(string? raw, int decimales)
@@ -667,6 +1218,24 @@ public sealed class JsonMfToCfdiXmlBuilder
     // ─────────────────────────────────────────────────────────────────────────
     //  Helpers XML
     // ─────────────────────────────────────────────────────────────────────────
+    /// <summary>
+    /// Lee una fecha del JSON y la devuelve como t_FechaH del SAT (yyyy-MM-ddTHH:mm:ss).
+    /// JObject.Parse convierte por defecto los textos ISO a DateTime, y Value&lt;string&gt;
+    /// los regresaria como "MM/dd/yyyy HH:mm:ss" (cultura invariante), que el SAT rechaza.
+    /// </summary>
+    private static string FechaIso(JObject o, string key)
+    {
+        var t = o[key];
+        if (t == null || t.Type == JTokenType.Null) return "";
+        if (t.Type == JTokenType.Date)
+        {
+            var v = ((JValue)t).Value;
+            if (v is DateTimeOffset dto) return dto.DateTime.ToString("yyyy-MM-dd'T'HH:mm:ss", Inv);
+            return ((DateTime)v!).ToString("yyyy-MM-dd'T'HH:mm:ss", Inv);
+        }
+        return t.ToString();
+    }
+
     private static void AddAttr(XElement el, string name, string value)
         => el.Add(new XAttribute(name, value ?? ""));
 

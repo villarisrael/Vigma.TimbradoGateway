@@ -90,32 +90,47 @@
 
     </div>
 
-    <!-- ── JSON Viewer ── -->
+    <!-- ── Datos de referencia (adicionales) ── -->
+    <partial name="_DatosReferencia" model="Model.Adicionales ?? string.Empty" />
+
+    <!-- ── Visor de contenido enviado (JSON / XML / texto) ── -->
+    @{
+        var etiqueta = Model.Formato switch
+        {
+            "xml"   => "XML",
+            "json"  => "JSON",
+            "texto" => "Texto",
+            _       => "Contenido"
+        };
+    }
     <div class="ed-json-card">
 
         <div class="ed-json-header">
             <div>
                 <h4 class="ed-json-title">
-                    <i class="bi bi-code-slash"></i> JSON Enviado al PAC
+                    <i class="bi bi-code-slash"></i> @etiqueta enviado al PAC
                 </h4>
                 <span class="ed-json-sub">Contenido completo enviado para el timbrado</span>
             </div>
-            <span class="ed-json-badge @(Model.EsJsonValido ? "ed-json-valid" : "ed-json-invalid")">
-                @(Model.EsJsonValido ? "JSON Válido" : "JSON Inválido")
-            </span>
+            @if (Model.Formato != "vacio")
+            {
+                <span class="ed-json-badge @(Model.EsJsonValido ? "ed-json-valid" : "ed-json-invalid")">
+                    @(Model.EsJsonValido ? $"{etiqueta} válido" : (Model.Formato == "texto" ? "Formato no reconocido" : $"{etiqueta} inválido"))
+                </span>
+            }
         </div>
 
         <div class="ed-json-toolbar">
-            <button class="ed-tool-btn" onclick="copiarJSON()">
-                <i class="bi bi-clipboard"></i> Copiar JSON
+            <button class="ed-tool-btn" onclick="copiarContenido()">
+                <i class="bi bi-clipboard"></i> Copiar @etiqueta
             </button>
-            <button class="ed-tool-btn" onclick="descargarJSON()">
+            <button class="ed-tool-btn" onclick="descargarContenido()">
                 <i class="bi bi-download"></i> Descargar
             </button>
-            <button class="ed-tool-btn" onclick="formatearJSON()">
+            <button class="ed-tool-btn" onclick="formatearContenido()">
                 <i class="bi bi-arrow-clockwise"></i> Re-formatear
             </button>
-            <button class="ed-tool-btn" onclick="alternarJSON()">
+            <button class="ed-tool-btn" onclick="alternarVista()">
                 <i class="bi bi-eye"></i> Alternar vista
             </button>
             <span class="ed-json-size">
@@ -124,27 +139,17 @@
         </div>
 
         <div class="ed-json-content" id="jsonViewer">
-            @if (!string.IsNullOrEmpty(Model.JsonFormateado))
+            @if (!string.IsNullOrEmpty(Model.ContenidoHtml))
             {
-                <pre id="jsonContent">@Html.Raw(SyntaxHighlightJson(Model.JsonFormateado))</pre>
-            }
-            else if (!string.IsNullOrEmpty(Model.Jsonenviado))
-            {
-                <div class="ed-json-empty">
-                    <i class="bi bi-file-earmark-x ed-empty-icon"></i>
-                    <h5>JSON no formateado</h5>
-                    <p>El JSON no pudo ser formateado automáticamente</p>
-                    <button class="vg-btn vg-btn-primary" onclick="formatearJSON()">
-                        <i class="bi bi-magic"></i> Intentar formatear
-                    </button>
-                </div>
+                @* ContenidoHtml ya viene codificado/escapado por ContenidoFormatter *@
+                <pre id="jsonContent">@Html.Raw(Model.ContenidoHtml)</pre>
             }
             else
             {
                 <div class="ed-json-empty">
                     <i class="bi bi-file-earmark-x ed-empty-icon"></i>
-                    <h5>No hay JSON disponible</h5>
-                    <p>No se encontró contenido JSON para este error</p>
+                    <h5>No hay contenido disponible</h5>
+                    <p>No se encontró JSON ni XML para este error</p>
                 </div>
             }
         </div>
@@ -153,83 +158,74 @@
 
 </div>
 
-@functions {
-    public string SyntaxHighlightJson(string json)
-    {
-        if (string.IsNullOrEmpty(json)) return json;
-        json = json.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
-        json = System.Text.RegularExpressions.Regex.Replace(json,
-            @"(\s*)(\""(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\""])*\"")",
-            match =>
-            {
-                var cls = "json-string";
-                return match.Groups[1].Value + "<span class=\"" + cls + "\">" + match.Groups[2].Value + "</span>";
-            });
-        json = System.Text.RegularExpressions.Regex.Replace(json, @"\b(true|false|null)\b", "<span class=\"json-boolean\">$&</span>");
-        json = System.Text.RegularExpressions.Regex.Replace(json, @"\b-?\d+(\.\d+)?([eE][+-]?\d+)?\b", "<span class=\"json-number\">$&</span>");
-        json = System.Text.RegularExpressions.Regex.Replace(json, @"(\""([^""\\]|\\.)*\"")", "<span class=\"json-key\">$&</span>");
-        json = json.Replace(":", "<span class=\"json-punctuation\">:</span>")
-                   .Replace(",", "<span class=\"json-punctuation\">,</span>")
-                   .Replace("[", "<span class=\"json-punctuation\">[</span>")
-                   .Replace("]", "<span class=\"json-punctuation\">]</span>")
-                   .Replace("{", "<span class=\"json-punctuation\">{</span>")
-                   .Replace("}", "<span class=\"json-punctuation\">}</span>");
-        return json;
-    }
-}
-
 @section Scripts {
     <script>
+        // Json.Serialize escapa <, >, &, comillas y saltos de línea: seguro dentro de <script>
+        const contenidoOriginal   = @Json.Serialize(Model.Jsonenviado ?? "");
+        const contenidoFormateado = @Json.Serialize(Model.JsonFormateado ?? "");
+        const formatoContenido    = @Json.Serialize(Model.Formato);
+        let vistaCruda = false;
+
         document.addEventListener('DOMContentLoaded', function () {
-            const jsonContent = document.getElementById('jsonContent');
-            if (jsonContent) {
-                const text = jsonContent.textContent || jsonContent.innerText;
-                document.getElementById('jsonSize').textContent = text.length.toLocaleString();
-            }
+            document.getElementById('jsonSize').textContent =
+                (contenidoFormateado || contenidoOriginal).length.toLocaleString();
         });
 
-        async function copiarJSON() {
+        async function copiarContenido() {
             try {
-                const response = await fetch('@Url.Action("GetJsonFormatted", "Errores")?id=@Model.Id');
-                const data = await response.json();
-                await navigator.clipboard.writeText(data.success ? data.jsonFormatted : `@Model.Jsonenviado`);
-                mostrarNotificacion('JSON copiado al portapapeles');
+                await navigator.clipboard.writeText(vistaCruda ? contenidoOriginal : (contenidoFormateado || contenidoOriginal));
+                mostrarNotificacion('Copiado al portapapeles');
             } catch (error) {
                 mostrarNotificacion('Error al copiar: ' + error.message, 'error');
             }
         }
 
-        function descargarJSON() {
-            const blob = new Blob([`@Model.Jsonenviado`], { type: 'application/json' });
+        function descargarContenido() {
+            const ext  = formatoContenido === 'xml' ? 'xml' : (formatoContenido === 'json' ? 'json' : 'txt');
+            const mime = ext === 'xml' ? 'application/xml' : (ext === 'json' ? 'application/json' : 'text/plain');
+            const blob = new Blob([contenidoFormateado || contenidoOriginal], { type: mime + ';charset=utf-8' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `error_@(Model.Id)_@(DateTime.Now.ToString("yyyyMMdd_HHmmss")).json`;
+            a.download = `error_@(Model.Id)_@(DateTime.Now.ToString("yyyyMMdd_HHmmss")).${ext}`;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
         }
 
-        async function formatearJSON() {
+        async function formatearContenido() {
             try {
                 const response = await fetch('@Url.Action("GetJsonFormatted", "Errores")?id=@Model.Id');
                 const data = await response.json();
                 if (data.success) {
-                    document.getElementById('jsonViewer').innerHTML = `<pre id="jsonContent">${syntaxHighlight(data.jsonFormatted)}</pre>`;
+                    // data.html ya viene escapado y resaltado desde el servidor
+                    document.getElementById('jsonViewer').innerHTML = `<pre id="jsonContent">${data.html}</pre>`;
                     document.getElementById('jsonSize').textContent = data.jsonFormatted.length.toLocaleString();
-                    mostrarNotificacion('JSON formateado correctamente');
+                    vistaCruda = false;
+                    mostrarNotificacion(data.esValido ? 'Contenido formateado' : 'No es JSON/XML válido; se muestra tal cual',
+                                        data.esValido ? 'success' : 'error');
                 } else {
-                    mostrarNotificacion('Error al formatear JSON', 'error');
+                    mostrarNotificacion(data.error || 'No se pudo formatear', 'error');
                 }
             } catch (error) {
                 mostrarNotificacion('Error: ' + error.message, 'error');
             }
         }
 
-        function alternarJSON() {
-            const win = window.open('', '_blank');
-            win.document.write('<pre style="font-family:monospace;padding:20px;">' + `@Model.Jsonenviado`.replace(/</g,'&lt;') + '</pre>');
+        // Alterna entre vista formateada/resaltada y el texto crudo tal como se guardó
+        function alternarVista() {
+            const viewer = document.getElementById('jsonViewer');
+            if (!vistaCruda) {
+                const pre = document.createElement('pre');
+                pre.id = 'jsonContent';
+                pre.textContent = contenidoOriginal;
+                viewer.replaceChildren(pre);
+                document.getElementById('jsonSize').textContent = contenidoOriginal.length.toLocaleString();
+                vistaCruda = true;
+            } else {
+                formatearContenido();
+            }
         }
 
         function mostrarNotificacion(mensaje, tipo = 'success') {
@@ -238,19 +234,11 @@
                 background:${tipo === 'success' ? '#11998e' : '#ff416c'};color:white;
                 padding:12px 20px;border-radius:12px;font-size:14px;
                 box-shadow:0 8px 24px rgba(0,0,0,0.2);display:flex;align-items:center;gap:8px;`;
-            div.innerHTML = `<i class="bi bi-${tipo === 'success' ? 'check-circle' : 'exclamation-circle'}"></i> ${mensaje}`;
+            const icon = document.createElement('i');
+            icon.className = `bi bi-${tipo === 'success' ? 'check-circle' : 'exclamation-circle'}`;
+            div.append(icon, document.createTextNode(' ' + mensaje));
             document.body.appendChild(div);
             setTimeout(() => div.remove(), 3000);
-        }
-
-        function syntaxHighlight(json) {
-            if (!json) return '';
-            json = json.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-            return json.replace(/("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?)/g, m =>
-                `<span class="${/:$/.test(m) ? 'json-key' : 'json-string'}">${m}</span>`)
-                .replace(/\b(true|false|null)\b/g, '<span class="json-boolean">$&</span>')
-                .replace(/\b-?\d+(\.\d+)?([eE][+-]?\d+)?\b/g, '<span class="json-number">$&</span>')
-                .replace(/[{},:\[\]]/g, m => `<span class="json-punctuation">${m}</span>`);
         }
     </script>
 }

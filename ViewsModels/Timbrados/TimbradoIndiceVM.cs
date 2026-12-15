@@ -49,8 +49,46 @@ namespace Vigma.TimbradoGateway.ViewModels.Timbrados
 
         public decimal? Saldo { get; set; }
 
+        // Extraídos del XML timbrado (no existen como columnas en timbrado_ok_log)
+        public string? NombreReceptor { get; set; }
+        public decimal? Total { get; set; }
+
         // Si en DB lo guardas como UTC y lo muestras tal cual:
         public DateTime CreatedUtc { get; set; }
+    }
+
+    /// <summary>
+    /// Extrae Nombre del Receptor y Total directamente del XML timbrado,
+    /// para mostrarlos en los índices de timbrados (Admin y Cliente).
+    /// </summary>
+    public static class TimbradoXmlMin
+    {
+        public static (string? nombreReceptor, decimal? total) ExtraerReceptorYTotal(string? xml)
+        {
+            if (string.IsNullOrWhiteSpace(xml)) return (null, null);
+            try
+            {
+                var doc = System.Xml.Linq.XDocument.Parse(xml);
+
+                decimal? total = null;
+                var totalAttr = doc.Root?.Attribute("Total")?.Value;
+                if (decimal.TryParse(totalAttr,
+                        System.Globalization.NumberStyles.Any,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        out var t))
+                    total = t;
+
+                var receptor = doc.Descendants()
+                    .FirstOrDefault(e => e.Name.LocalName.Equals("Receptor", StringComparison.OrdinalIgnoreCase));
+                var nombre = receptor?.Attribute("Nombre")?.Value;
+
+                return (string.IsNullOrWhiteSpace(nombre) ? null : nombre, total);
+            }
+            catch
+            {
+                return (null, null);
+            }
+        }
     }
 
     public class TimbradoDetalleVM

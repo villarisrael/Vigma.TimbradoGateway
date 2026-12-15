@@ -41,7 +41,12 @@ namespace Vigma.TimbradoGateway.Controllers
             {
                 if (!ModelState.IsValid) return View(vm);
 
-                var user = await _repo.GetByUsuarioAsync(vm.Usuario.Trim(), ct);
+                // Normalizar: los usuarios Cliente se crean en minúsculas (Crear/Editar hacen ToLowerInvariant),
+                // pero aquí se buscaba tal cual se tecleó. Con teclados móviles que capitalizan la
+                // primera letra, el login fallaba "a veces". Se busca exacto y, si no, en minúsculas.
+                var usuarioInput = vm.Usuario.Trim();
+                var user = await _repo.GetByUsuarioAsync(usuarioInput, ct)
+                           ?? await _repo.GetByUsuarioAsync(usuarioInput.ToLowerInvariant(), ct);
 
                 if (user == null || !user.Activo)
                 {
@@ -55,9 +60,13 @@ namespace Vigma.TimbradoGateway.Controllers
                     return View(vm);
                 }
 
-                var ok = BCrypt.Net.BCrypt.Verify(vm.Password, user.PasswordHash);
+                // Verificar tal cual y, si falla, sin espacios al inicio/fin (copiar-pegar
+                // desde correo/WhatsApp suele arrastrar un espacio o salto de línea).
+                var ok = BCrypt.Net.BCrypt.Verify(vm.Password, user.PasswordHash)
+                         || BCrypt.Net.BCrypt.Verify(vm.Password.Trim(), user.PasswordHash);
                 if (!ok)
                 {
+                    _logger.LogWarning("Login fallido para usuario {Usuario}", usuarioInput);
                     ModelState.AddModelError("", "Usuario o contraseña inválidos.");
                     return View(vm);
                 }
@@ -114,7 +123,8 @@ namespace Vigma.TimbradoGateway.Controllers
             }
             catch (Exception ex)
             {
-                ModelState.AddModelError("", $"ERROR: {ex.GetType().Name} - {ex.Message}");
+                _logger.LogError(ex, "Error inesperado en login");
+                ModelState.AddModelError("", "Ocurrió un error al iniciar sesión. Intenta de nuevo.");
                 return View(vm);
             }
         }

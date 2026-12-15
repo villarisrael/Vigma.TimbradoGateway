@@ -1,4 +1,5 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
 using Vigma.TimbradoGateway.Infrastructure;
@@ -29,6 +30,38 @@ namespace Vigma.TimbradoGateway.Pages.Cliente
         public DateTime? FechaHasta { get; set; }
         public string? CodigoMf { get; set; }
         public int? SelectedTenantId { get; set; }
+
+        // ────────────────────────────────────────────────────────────────
+        // Handler AJAX: JSON enviado del error (columna json_enviado)
+        // ────────────────────────────────────────────────────────────────
+        public async Task<IActionResult> OnGetJsonEnviadoAsync(long id, CancellationToken ct)
+        {
+            try
+            {
+                var tenantIds = _clienteScope.GetAllowedTenantIds(User);
+
+                var row = await _context.TimbradoErrorLogs
+                    .AsNoTracking()
+                    .Where(t => t.Id == id && tenantIds.Contains(t.TenantId))
+                    .Select(t => new { t.JsonEnviado })
+                    .FirstOrDefaultAsync(ct);
+
+                if (row == null)
+                    return new JsonResult(new { success = false, error = "Error no encontrado o sin acceso." });
+
+                if (string.IsNullOrWhiteSpace(row.JsonEnviado))
+                    return new JsonResult(new { success = true, json = (string?)null });
+
+                // Formatea JSON o XML con sangría; si no es ninguno, lo devuelve tal cual
+                var formateado = Vigma.TimbradoGateway.Helpers.ContenidoFormatter.Formatear(row.JsonEnviado);
+
+                return new JsonResult(new { success = true, json = formateado });
+            }
+            catch (Exception ex)
+            {
+                return new JsonResult(new { success = false, error = ex.Message });
+            }
+        }
 
         public async Task OnGetAsync(DateTime? fechaDesde, DateTime? fechaHasta, string? codigoMf, int? tenantId, CancellationToken ct)
         {

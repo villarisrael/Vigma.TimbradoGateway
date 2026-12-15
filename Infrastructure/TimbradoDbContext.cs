@@ -123,14 +123,14 @@ public class TimbradoDbContext : DbContext
             e.Property(x => x.Id).HasColumnName("id");
             e.Property(x => x.TenantId).HasColumnName("tenantid");
             e.Property(x => x.RfcEmisor).HasColumnName("rfcemisor").HasMaxLength(13);
-            e.Property(x => x.Origen).HasColumnName("origen").HasMaxLength(20);
-            e.Property(x => x.TipoDeComprobante).HasColumnName("tipo_de_comprobante").HasMaxLength(1);
+            e.Property(x => x.Origen).HasColumnName("origen").HasMaxLength(30);
+            e.Property(x => x.TipoDeComprobante).HasColumnName("tipo_de_comprobante").HasMaxLength(10);
             e.Property(x => x.Serie).HasColumnName("serie").HasMaxLength(25);
             e.Property(x => x.Folio).HasColumnName("folio").HasMaxLength(50);
             e.Property(x => x.Uuid).HasColumnName("uuid").HasMaxLength(36).HasColumnType("varchar(36)"); // ✅ VARCHAR no GUID
             e.Property(x => x.codigo_Mf).HasColumnName("codigo_mf").HasMaxLength(20);
             e.Property(x => x.mensaje_Mf).HasColumnName("mensaje_mf").HasMaxLength(400);
-            e.Property(x => x.xmlTimbrado).HasColumnName("xml_timbrado").HasColumnType("LONGTEXT");
+            e.Property(x => x.xmlTimbrado).HasColumnName("xmltimbrado").HasColumnType("LONGTEXT");
             e.Property(x => x.Cancelada).HasColumnName("cancelada");
             e.Property(x => x.Saldo).HasColumnName("saldo").HasColumnType("decimal(18,2)");
             e.Property(x => x.Servidor).HasColumnName("servidor").HasMaxLength(80);

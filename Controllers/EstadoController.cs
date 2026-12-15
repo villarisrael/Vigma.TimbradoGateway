@@ -58,6 +58,7 @@ public class EstadoController : ControllerBase
             var resp = await _svc.ConsultarAsync(apiKey, req, ct);
             return Ok(resp);
         }
+        catch (TenantSuspendidoException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { ok = false, codigo = TenantSuspendidoException.Codigo, mensaje = ex.Message }); }
         catch (UnauthorizedAccessException ex) { return Unauthorized(new { ok = false, mensaje = ex.Message }); }
         catch (ArgumentException ex)           { return BadRequest(new { ok = false, mensaje = ex.Message }); }
         catch (InvalidOperationException ex)   { return BadRequest(new { ok = false, mensaje = ex.Message }); }

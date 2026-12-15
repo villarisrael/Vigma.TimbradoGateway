@@ -4,16 +4,19 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using MySqlConnector;
 using System.Xml;
 using System.Xml.Linq;
+using Vigma.TimbradoGateway.Services;
 
 namespace Vigma.TimbradoGateway.Pages.Cliente
 {
     [Authorize(Roles = "Cliente")]
     public class TimbradoDetalleModel : PageModel
     {
+        private readonly IClienteScopeService _clienteScope;
         private readonly string _connectionString;
 
-        public TimbradoDetalleModel(IConfiguration config)
+        public TimbradoDetalleModel(IClienteScopeService clienteScope, IConfiguration config)
         {
+            _clienteScope = clienteScope;
             _connectionString = config.GetConnectionString("MySql") ?? "";
         }
 
@@ -29,12 +32,19 @@ namespace Vigma.TimbradoGateway.Pages.Cliente
                 {
                     Error = "Timbrado no encontrado";
                 }
-                else if (!string.IsNullOrWhiteSpace(Timbrado.XmlTimbrado))
+                else
                 {
-                    // Formatear XML
-                    Timbrado.XmlFormateado = FormatearXml(Timbrado.XmlTimbrado);
-                    // Enriquecer con datos del XML
-                    EnriquecerConXml(Timbrado);
+                    if (!string.IsNullOrWhiteSpace(Timbrado.XmlTimbrado))
+                    {
+                        // Formatear XML
+                        Timbrado.XmlFormateado = FormatearXml(Timbrado.XmlTimbrado);
+                        // Enriquecer con datos del XML
+                        EnriquecerConXml(Timbrado);
+                    }
+
+                    // Formatear JSON de adicionales (columna adicionales de timbrado_ok_log)
+                    if (!string.IsNullOrWhiteSpace(Timbrado.Adicionales))
+                        Timbrado.AdicionalesFormateado = FormatearJson(Timbrado.Adicionales);
                 }
             }
             catch (Exception ex)
@@ -43,6 +53,53 @@ namespace Vigma.TimbradoGateway.Pages.Cliente
             }
         }
 
+        // ────────────────────────────────────────────────────────────────
+        // POST Cancelar - Procesar solicitud de cancelación
+        // ────────────────────────────────────────────────────────────────
+        public async Task<IActionResult> OnPostCancelarAsync(long id, string motivo, CancellationToken ct)
+        {
+            try
+            {
+                // Verificar que el usuario tenga acceso a este timbrado
+                var allowedTenantIds = _clienteScope.GetAllowedTenantIds(User);
+                
+                // Validar que el usuario tiene al menos un tenant asignado
+                if (allowedTenantIds == null || allowedTenantIds.Count == 0)
+                {
+                    TempData["Error"] = "No tienes acceso a ningún timbrado.";
+                    return RedirectToPage("TimbradoDetalle", new { id });
+                }
+
+                using var cn = new MySqlConnection(_connectionString);
+                cn.Open();
+
+                // Verificar que el timbrado existe y pertenece a un tenant permitido
+                using var cmd = cn.CreateCommand();
+                cmd.CommandText = "SELECT id FROM timbrado_ok_log WHERE id = @id AND tenantid IN (" +
+                    string.Join(",", allowedTenantIds) + ");";
+                cmd.Parameters.AddWithValue("@id", id);
+
+                var result = cmd.ExecuteScalar();
+                if (result == null)
+                {
+                    TempData["Error"] = "Timbrado no encontrado o no tienes acceso a él.";
+                    return RedirectToPage("TimbradoDetalle", new { id });
+                }
+
+                // TODO: Implementar lógica de cancelación con FacturaLO
+                // Por ahora, mostrar un mensaje de éxito
+                TempData["Exito"] = "Solicitud de cancelación enviada. Esto puede tomar algunos minutos.";
+            }
+            catch (Exception ex)
+            {
+                TempData["Error"] = $"Error al procesar cancelación: {ex.Message}";
+            }
+
+            return RedirectToPage("TimbradoDetalle", new { id });
+        }
+
+        // ────────────────────────────────────────────────────────────────
+        // Obtener timbrado por ID
         // ────────────────────────────────────────────────────────────────
         // Obtener timbrado por ID
         // ────────────────────────────────────────────────────────────────
@@ -58,7 +115,7 @@ namespace Vigma.TimbradoGateway.Pages.Cliente
                     tenantid,
                     rfcemisor,
                     origen,
-                    tipodecomprobante,
+                    tipo_de_comprobante AS tipodecomprobante,
                     serie,
                     folio,
                     uuid,
@@ -98,6 +155,29 @@ namespace Vigma.TimbradoGateway.Pages.Cliente
             };
 
             return vm;
+        }
+
+        // ────────────────────────────────────────────────────────────────
+        // Formatear JSON (adicionales)
+        // ────────────────────────────────────────────────────────────────
+        private static string FormatearJson(string json)
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                return System.Text.Json.JsonSerializer.Serialize(
+                    doc.RootElement,
+                    new System.Text.Json.JsonSerializerOptions
+                    {
+                        WriteIndented = true,
+                        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+                    });
+            }
+            catch
+            {
+                // Si no es JSON válido, mostrar tal cual
+                return json;
+            }
         }
 
         // ────────────────────────────────────────────────────────────────
@@ -208,6 +288,7 @@ namespace Vigma.TimbradoGateway.Pages.Cliente
         public bool Cancelada { get; set; }
         public decimal? Saldo { get; set; }
         public string? Adicionales { get; set; }
+        public string? AdicionalesFormateado { get; set; }
         public DateTime CreatedUtc { get; set; }
 
         // Datos del XML

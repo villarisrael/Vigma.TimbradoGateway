@@ -186,7 +186,7 @@ public class EditarModel : PageModel
     public async Task<IActionResult> OnPostCrearUsuarioAsync(long clienteId, CancellationToken ct)
     {
         var email = (NuevoUsuario.Email ?? "").Trim().ToLowerInvariant();
-        var pwd   = NuevoUsuario.Password ?? "";
+        var pwd   = (NuevoUsuario.Password ?? "").Trim();
 
         if (string.IsNullOrWhiteSpace(email))
         {
@@ -255,7 +255,7 @@ public class EditarModel : PageModel
             return RedirectToPage(new { id = clienteId });
         }
 
-        usuario.PasswordHash = BCrypt.Net.BCrypt.HashPassword(nuevaContraseña);
+        usuario.PasswordHash = BCrypt.Net.BCrypt.HashPassword(nuevaContraseña.Trim());
         await _db.SaveChangesAsync(ct);
 
         SuccessMessage = $"Contraseña actualizada para usuario {usuario.Usuario}.";

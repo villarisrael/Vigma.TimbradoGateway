@@ -1,4 +1,4 @@
-@page
+﻿@page
 @model Vigma.TimbradoGateway.Pages.Cliente.ErroresModel
 @{
     ViewData["Title"] = "Errores - Portal Cliente";
@@ -99,7 +99,11 @@
                                 </td>
                                 <td>@(error.FechaAlta != default ? error.FechaAlta.ToString("yyyy-MM-dd HH:mm") : "N/A")</td>
                                 <td>
-                                    <button onclick="showDetallesError(@error.Id, '@error.CodigoMf', '@error.MensajeMf', '@error.TenantName', '@error.RfcEmisor', '@(error.FechaAlta.ToString("yyyy-MM-dd HH:mm"))')" class="btn btn-info" style="padding: 0.25rem 0.5rem; font-size: 0.85rem;">
+                                    <button type="button" onclick="showDetallesErrorBtn(this)"
+                                            data-id="@error.Id" data-codigo="@error.CodigoMf" data-mensaje="@error.MensajeMf"
+                                            data-tenant="@error.TenantName" data-rfc="@error.RfcEmisor"
+                                            data-fecha="@(error.FechaAlta.ToString("yyyy-MM-dd HH:mm"))"
+                                            class="btn btn-info" style="padding: 0.25rem 0.5rem; font-size: 0.85rem;">
                                         <i class="bi bi-info-circle"></i>
                                     </button>
                                 </td>
@@ -179,6 +183,15 @@
                 <div>
                     <label style="display: block; margin-bottom: 0.25rem; opacity: 0.7; font-size: 0.9rem;"><strong>Fecha</strong></label>
                     <code id="modalFechaError" style="display: block; padding: 0.75rem; background: var(--color-bg); border-radius: 4px;"></code>
+                </div>
+                <div>
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem;">
+                        <label style="opacity: 0.7; font-size: 0.9rem;"><strong>Contenido enviado (JSON / XML)</strong></label>
+                        <button type="button" onclick="copiarJsonError(this)" class="btn btn-secondary" style="padding: 0.2rem 0.5rem; font-size: 0.8rem;">
+                            <i class="bi bi-clipboard"></i> Copiar
+                        </button>
+                    </div>
+                    <pre id="modalJsonError" style="margin: 0; padding: 0.75rem; background: var(--color-bg); border-radius: 4px; font-family: monospace; font-size: 0.8rem; white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow-y: auto;">Cargando…</pre>
                 </div>
             </div>
         </div>
@@ -286,7 +299,7 @@
         background: white;
         border-radius: 8px;
         box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
-        max-width: 600px;
+        max-width: 750px;
         width: 90%;
         max-height: 80vh;
         overflow-y: auto;
@@ -401,6 +414,12 @@
         window.location.href = window.location.pathname;
     }
 
+    // Lee los datos desde data-* (evita que comillas/saltos de línea en el mensaje rompan el onclick)
+    function showDetallesErrorBtn(btn) {
+        const d = btn.dataset;
+        showDetallesError(d.id, d.codigo, d.mensaje, d.tenant, d.rfc, d.fecha);
+    }
+
     function showDetallesError(id, codigo, mensaje, tenant, rfc, fecha) {
         document.getElementById('modalCodigoError').textContent = codigo || 'N/A';
         document.getElementById('modalMensajeError').textContent = mensaje || 'N/A';
@@ -408,8 +427,37 @@
         document.getElementById('modalRfcError').textContent = rfc || 'N/A';
         document.getElementById('modalFechaError').textContent = fecha || 'N/A';
 
+        // Cargar JSON enviado (bajo demanda)
+        const $json = document.getElementById('modalJsonError');
+        $json.textContent = 'Cargando…';
+        fetch('/Cliente/Errores?handler=JsonEnviado&id=' + encodeURIComponent(id), {
+                headers: { 'Accept': 'application/json' }
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (!data || data.success === false) {
+                    $json.textContent = (data && data.error) ? data.error : 'No se pudo cargar el contenido enviado.';
+                } else if (!data.json) {
+                    $json.textContent = 'No hay contenido registrado para este error.';
+                } else {
+                    $json.textContent = data.json;
+                }
+            })
+            .catch(err => {
+                $json.textContent = 'Error de red: ' + err.message;
+            });
+
         const modal = document.getElementById('detallesErrorModal');
         modal.style.display = 'flex';
+    }
+
+    function copiarJsonError(btn) {
+        const texto = document.getElementById('modalJsonError').textContent;
+        navigator.clipboard.writeText(texto).then(() => {
+            const original = btn.innerHTML;
+            btn.innerHTML = '<i class="bi bi-check2"></i> Copiado';
+            setTimeout(() => { btn.innerHTML = original; }, 1500);
+        });
     }
 
     function closeModal(modalId) {

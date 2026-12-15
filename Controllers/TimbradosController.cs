@@ -97,11 +97,8 @@ namespace Vigma.TimbradoGateway.Controllers
         [HttpGet]
         public IActionResult TimbradosAdicionales(long id)
         {
-            var row = ObtenerTimbradoPorId(id);
-            if (row == null) return NotFound();
-
-            // Busca: Views/Timbrados/TimbradosDetalle.cshtml
-            return View(row);
+            // Los adicionales ahora se muestran dentro del detalle (tarjeta "Datos de referencia")
+            return Redirect(Url.Action(nameof(TimbradosDetalle), new { id }) + "#referencia");
         }
 
         // -------- TENANTS (combo) --------
@@ -163,14 +160,15 @@ namespace Vigma.TimbradoGateway.Controllers
                     tenantid,
                     rfcemisor,
                     Origen,
-                    tipodecomprobante,
+                    tipo_de_comprobante AS tipodecomprobante,
                     serie,
                     folio,
                     uuid,
                     mensaje_mf,
                     cancelada,
                     saldo,
-                    created_utc
+                    created_utc,
+                    xmltimbrado
                 FROM timbrado_ok_log
                 WHERE 1=1
             ");
@@ -218,6 +216,9 @@ namespace Vigma.TimbradoGateway.Controllers
             using var rd = cmd.ExecuteReader();
             while (rd.Read())
             {
+                var xml = rd["xmltimbrado"] == DBNull.Value ? null : rd["xmltimbrado"]?.ToString();
+                var (nombreReceptor, totalCfdi) = TimbradoXmlMin.ExtraerReceptorYTotal(xml);
+
                 rows.Add(new TimbradoRowVM
                 {
                     Id = rd.GetInt64("id"),
@@ -231,6 +232,8 @@ namespace Vigma.TimbradoGateway.Controllers
                     MensajeMf = rd["mensaje_mf"] == DBNull.Value ? null : rd["mensaje_mf"]?.ToString(),
                     Cancelada = Convert.ToBoolean(rd["cancelada"]),
                     Saldo = rd["saldo"] == DBNull.Value ? (decimal?)null : Convert.ToDecimal(rd["saldo"]),
+                    NombreReceptor = nombreReceptor,
+                    Total = totalCfdi,
                     CreatedUtc = Convert.ToDateTime(rd["created_utc"])
                 });
             }
@@ -251,7 +254,7 @@ namespace Vigma.TimbradoGateway.Controllers
                     tenantid,
                     rfcemisor,
                     Origen,
-                    tipodecomprobante,
+                    tipo_de_comprobante AS tipodecomprobante,
                     serie,
                     folio,
                     uuid,
@@ -753,6 +756,8 @@ namespace Vigma.TimbradoGateway.Controllers
                             MensajeMf = x.MensajeMf,
                             Cancelada = x.Cancelada,
                             Saldo = x.Saldo,
+                            NombreReceptor = x.NombreReceptor,
+                            Total = x.Total,
                             CreatedUtc = x.CreatedUtc
                         })
                         .ToList();

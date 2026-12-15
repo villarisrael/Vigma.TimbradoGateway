@@ -9,6 +9,18 @@ using Vigma.TimbradoGateway.Utils;
 
 namespace Vigma.TimbradoGateway.Services;
 
+/// <summary>
+/// El tenant existe y la API Key es correcta, pero la cuenta está suspendida (Activo = false).
+/// Hereda de UnauthorizedAccessException para que cualquier catch existente la siga tratando como rechazo;
+/// los controllers la atrapan antes y responden 403.
+/// </summary>
+public class TenantSuspendidoException : UnauthorizedAccessException
+{
+    public const string Codigo = "CUENTA_SUSPENDIDA";
+    public TenantSuspendidoException()
+        : base("Tu cuenta ha sido suspendida. Contacta a soporte para más información.") { }
+}
+
 
 
 public interface ITenantConfigService
@@ -43,8 +55,11 @@ public class TenantConfigService : ITenantConfigService
     {
         var keyHash = HashHelper.Sha256(apiKey);
 
-        var tenant = await _db.Tenants.FirstOrDefaultAsync(t => t.ApiKeyHash == keyHash && t.Activo);
-        if (tenant == null) throw new Exception("API Key inválida o tenant inactivo.");
+        var tenant = await _db.Tenants.FirstOrDefaultAsync(t => t.ApiKeyHash == keyHash);
+        if (tenant == null)
+            throw new UnauthorizedAccessException("API Key inválida.");
+        if (!tenant.Activo)
+            throw new TenantSuspendidoException();
 
         var cert = await _db.Certificados.FirstOrDefaultAsync(c => c.TenantId == tenant.Id && c.RFC == rfcEmisor);
         if (cert == null) throw new Exception("No hay certificado registrado para ese RFC emisor.");

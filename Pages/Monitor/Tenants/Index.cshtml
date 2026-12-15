@@ -1356,6 +1356,8 @@
 
 </div>
 
+@Html.AntiForgeryToken()
+
 @section Scripts {
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
@@ -1664,7 +1666,7 @@
         }).then(res => {
             if (!res.isConfirmed) return;
             const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
-            fetch(`/Monitor/Tenants/ToggleActivo/${tenantId}`, {
+            fetch(`/Monitor/Tenants?handler=ToggleActivo&id=${tenantId}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token ?? '' }
             }).then(r => {
@@ -1672,7 +1674,7 @@
                     Swal.fire({ icon: 'success', title: '¡Completado!',
                         text: `Tenant ${accion}do correctamente`, timer: 1400, showConfirmButton: false
                     }).then(() => location.reload());
-                } else throw new Error('Error al procesar la solicitud');
+                } else return r.text().then(t => { throw new Error(`Error al procesar la solicitud (HTTP ${r.status}) ${t ? '- ' + t.substring(0,200) : ''}`); });
             }).catch(e => Swal.fire({ icon: 'error', title: 'Error', text: e.message }));
         });
     }

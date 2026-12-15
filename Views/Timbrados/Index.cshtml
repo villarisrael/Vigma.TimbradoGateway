@@ -125,7 +125,9 @@
                         <th style="width:40px;">Serie</th>
                         <th style="width:40px;">Folio</th>
                         <th style="width:200px;">UUID</th>
+                        <th style="width:180px;">Receptor</th>
                         <th>Mensaje MF</th>
+                        <th style="width:100px;">Total</th>
                         <th style="width:90px;">Saldo</th>
                         <th style="width:155px;">Creado (UTC)</th>
                         <th style="width:240px;" class="ec-th-center">Acciones</th>
@@ -135,7 +137,7 @@
                     @if (Model.Rows == null || !Model.Rows.Any())
                     {
                         <tr>
-                            <td colspan="11">
+                            <td colspan="13">
                                 <div class="ec-empty">
                                     <i class="bi bi-inbox ec-empty-icon"></i>
                                     <h5>No se encontraron timbrados</h5>
@@ -177,7 +179,27 @@
                                 <td><span class="tb-plain">@(string.IsNullOrWhiteSpace(r.Folio) ? "-" : r.Folio)</span></td>
                                 <td><code class="ec-rfc tb-uuid" title="@r.Uuid">@r.Uuid</code></td>
                                 <td>
+                                    @if (!string.IsNullOrWhiteSpace(r.NombreReceptor))
+                                    {
+                                        <div class="ec-message" title="@r.NombreReceptor">@r.NombreReceptor</div>
+                                    }
+                                    else
+                                    {
+                                        <span class="ec-na">N/A</span>
+                                    }
+                                </td>
+                                <td>
                                     <div class="ec-message" title="@r.MensajeMf">@r.MensajeMf</div>
+                                </td>
+                                <td>
+                                    @if (r.Total.HasValue)
+                                    {
+                                        <span class="tb-pill tb-pill-ok">@r.Total.Value.ToString("N2")</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="ec-na">N/A</span>
+                                    }
                                 </td>
                                 <td>
                                     @if (r.Saldo.HasValue)
@@ -200,10 +222,6 @@
                                     <a class="ec-btn-action"
                                            href="@Url.Action("TimbradosDetalle", "Timbrados", new { id = r.Id })">
                                         <i class="bi bi-eye"></i> Detalle
-                                    </a>
-                                    <a class="ec-btn-action"
-                                           href="@Url.Action("TimbradosAdicionales", "Timbrados", new { id = r.Id })">
-                                        <i class="bi bi-plus-circle"></i> Adicionales
                                     </a>
                                     <button type="button"
                                             class="ec-btn-action"

@@ -1,4 +1,4 @@
-@model Vigma.TimbradoGateway.ViewModels.Timbrados.TimbradoDetalleVM
+﻿@model Vigma.TimbradoGateway.ViewModels.Timbrados.TimbradoDetalleVM
 @{
     ViewData["Title"] = $"Timbrado #{Model.Id} - Detalle";
     Layout = "_Layout";
@@ -199,6 +199,9 @@
             </div>
         </div>
     </div>
+
+    <!-- ── Datos de referencia (adicionales) ── -->
+    <partial name="_DatosReferencia" model="Model.Adicionales ?? string.Empty" />
 
     <!-- ── Tarjeta grande: datos del comprobante ── -->
     <div class="errores-ring-card cfdi-full-card">

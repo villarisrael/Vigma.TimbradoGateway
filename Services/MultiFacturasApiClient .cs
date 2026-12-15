@@ -60,7 +60,33 @@ public sealed class MultiFacturasApiClient : IMultiFacturasApiClient
 
         _log.LogInformation("MF API status={StatusCode} len={Len}", (int)resp.StatusCode, raw?.Length ?? 0);
 
+        if (string.IsNullOrWhiteSpace(raw))
+            return RespuestaVaciaComoJson(resp, json.Length);
+
         return raw;
+    }
+
+    /// <summary>
+    /// MF a veces responde sin cuerpo (error interno de su lado, timeout del proxy, etc.).
+    /// En lugar de un texto genérico, devolvemos un JSON con el status HTTP para que
+    /// quede en el log de errores y se pueda diagnosticar.
+    /// </summary>
+    private string RespuestaVaciaComoJson(HttpResponseMessage resp, int largoJsonEnviado)
+    {
+        var status = (int)resp.StatusCode;
+        var texto =
+            $"Respuesta vacía del PAC/MF (HTTP {status} {resp.ReasonPhrase}, " +
+            $"content-type={resp.Content.Headers.ContentType?.ToString() ?? "n/a"}, " +
+            $"json enviado={largoJsonEnviado} caracteres).";
+
+        _log.LogWarning("MF API respondió vacío. {Detalle}", texto);
+
+        return JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["codigo_mf_numero"] = null,
+            ["codigo_mf_texto"]  = texto,
+            ["http_status"]      = status
+        });
     }
 
     public async Task<string> CancelarJsonAsync(string json, CancellationToken ct = default)

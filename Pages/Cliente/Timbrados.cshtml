@@ -5,307 +5,208 @@
     Layout = "/Pages/Shared/_LayoutCliente.cshtml";
 }
 
-<link href="~/css/Gstyle.css" rel="stylesheet" />
-<link href="~/css/Errores.css" rel="stylesheet" />
-<link href="~/css/timbrados.css" rel="stylesheet" />
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<div class="container-fluid">
+    <h1>
+        <i class="bi bi-receipt-cutoff"></i>
+        Mis Timbrados
+    </h1>
 
-<style>
-    .ec-td-center {
-        text-align: center !important;
-    }
-
-    .ec-th-center {
-        text-align: center !important;
-    }
-
-    .ec-btn-action {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.3rem;
-        padding: 0.35rem 0.65rem;
-        margin: 0.15rem;
-        border: 1px solid #ccc;
-        border-radius: 4px;
-        background: #f8f9fa;
-        color: #333;
-        font-size: 0.85rem;
-        cursor: pointer;
-        text-decoration: none;
-        transition: all 0.2s;
-        white-space: nowrap;
-    }
-
-    .ec-btn-action:hover {
-        background: #e9ecef;
-        border-color: #999;
-    }
-
-    .ec-btn-action.ec-btn-danger {
-        background: #ffebee;
-        border-color: #f44336;
-        color: #f44336;
-    }
-
-    .ec-btn-action.ec-btn-danger:hover {
-        background: #ffcdd2;
-        border-color: #d32f2f;
-        color: #d32f2f;
-    }
-
-    body[data-theme="dark"] .ec-btn-action {
-        background: #374151;
-        border-color: #4b5563;
-        color: #e5e7eb;
-    }
-
-    body[data-theme="dark"] .ec-btn-action:hover {
-        background: #4b5563;
-        border-color: #6b7280;
-    }
-</style>
-
-<div class="errores-page">
     <!-- ── Alertas ── -->
     @if (TempData["Exito"] != null)
     {
-        <div class="alert alert-success alert-dismissible fade show mx-3 mt-3" role="alert">
+        <div class="alert alert-success alert-dismissible fade show" role="alert">
             <i class="bi bi-check-circle-fill me-2"></i> @TempData["Exito"]
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         </div>
     }
     @if (TempData["Error"] != null)
     {
-        <div class="alert alert-danger alert-dismissible fade show mx-3 mt-3" role="alert">
+        <div class="alert alert-danger alert-dismissible fade show" role="alert">
             <i class="bi bi-exclamation-triangle-fill me-2"></i> @TempData["Error"]
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         </div>
     }
 
-    <!-- ── Header ── -->
-    <div class="errores-header">
-        <div class="errores-header-left">
-            <span class="tb-badge-top">
-                <i class="bi bi-receipt-cutoff"></i> Timbrados
-            </span>
-            <h1 class="errores-title">Mis Timbrados</h1>
-            <span class="errores-subtitle">
-                Últimos timbrados registrados • Ordenados por <strong>created_utc DESC</strong>
-            </span>
-        </div>
-        <div class="errores-header-right">
-            <div class="ec-stat-pill">
-                <span class="ec-stat-num">@(Model.Rows?.Count() ?? 0)</span>
-                <span class="ec-stat-label">Resultados</span>
-            </div>
-            <div class="ec-stat-pill tb-stat-cancel">
-                <span class="ec-stat-num">@Model.CanceladasCount</span>
-                <span class="ec-stat-label">Canceladas</span>
-            </div>
-        </div>
-    </div>
-
     <!-- ── Filtros ── -->
-    <div class="ec-filter-card tb-filter-card">
-        <div class="ec-filter-header">
-            <i class="bi bi-funnel-fill" style="color:var(--color-warning)"></i>
-            <span>Filtros de búsqueda</span>
-        </div>
-        <form method="get">
+    <div class="card">
+        <h3 style="margin-bottom: 1.5rem; display: flex; align-items: center; gap: 0.5rem;">
+            <i class="bi bi-funnel"></i>
+            Filtros de Búsqueda
+        </h3>
+        <form method="get" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; align-items: end;">
             <input type="hidden" name="page" value="1" />
             <input type="hidden" name="pageSize" value="@Model.PageSize" />
-            <div class="ec-filter-grid">
-                <div class="ec-field">
-                    <label class="ec-label"><i class="bi bi-people"></i> Tenant</label>
-                    <select name="tenantId" class="ec-select">
-                        @foreach (var item in Model.Tenants)
-                        {
-                            <option value="@item.Value" selected="@item.Selected">@item.Text</option>
-                        }
-                    </select>
-                </div>
-                <div class="ec-field">
-                    <label class="ec-label"><i class="bi bi-building"></i> RFC Emisor</label>
-                    <input type="text" name="rfcEmisor" class="ec-input" placeholder="EKU9003173C9..." value="@Model.RfcEmisor" />
-                </div>
-                <div class="ec-field">
-                    <label class="ec-label"><i class="bi bi-fingerprint"></i> UUID</label>
-                    <input type="text" name="uuid" class="ec-input" placeholder="xxxxxxxx-xxxx-xxxx..." value="@Model.Uuid" />
-                </div>
-                <div class="ec-field">
-                    <label class="ec-label"><i class="bi bi-hash"></i> Folio</label>
-                    <input type="text" name="folio" class="ec-input" placeholder="Folio de la factura..." value="@Model.Folio" />
-                </div>
-                <div class="ec-field">
-                    <label class="ec-label"><i class="bi bi-calendar"></i> Fecha inicio</label>
-                    <input type="date" name="fechaInicio" class="ec-input" value="@Model.FechaInicio?.ToString("yyyy-MM-dd")" />
-                </div>
-                <div class="ec-field">
-                    <label class="ec-label"><i class="bi bi-calendar-check"></i> Fecha final</label>
-                    <input type="date" name="fechaFinal" class="ec-input" value="@Model.FechaFinal?.ToString("yyyy-MM-dd")" />
-                </div>
-                <div class="ec-field ec-field-actions">
-                    <button type="submit" class="vg-btn vg-btn-primary">
-                        <i class="bi bi-search"></i> Buscar
-                    </button>
-                    <a class="vg-btn vg-btn-outline" href="/Cliente/Timbrados">
-                        <i class="bi bi-arrow-clockwise"></i> Limpiar
-                    </a>
-                </div>
+            <div>
+                <label><strong>Tenant</strong></label><br>
+                <select name="tenantId" class="form-control">
+                    @foreach (var item in Model.Tenants)
+                    {
+                        <option value="@item.Value" selected="@item.Selected">@item.Text</option>
+                    }
+                </select>
+            </div>
+            <div>
+                <label><strong>RFC Emisor</strong></label><br>
+                <input type="text" name="rfcEmisor" class="form-control" placeholder="EKU9003173C9..." value="@Model.RfcEmisor" />
+            </div>
+            <div>
+                <label><strong>UUID</strong></label><br>
+                <input type="text" name="uuid" class="form-control" placeholder="xxxxxxxx-xxxx-xxxx..." value="@Model.Uuid" />
+            </div>
+            <div>
+                <label><strong>Folio</strong></label><br>
+                <input type="text" name="folio" class="form-control" placeholder="Folio de la factura..." value="@Model.Folio" />
+            </div>
+            <div>
+                <label><strong>Fecha Inicio</strong></label><br>
+                <input type="date" name="fechaInicio" class="form-control" value="@Model.FechaInicio?.ToString("yyyy-MM-dd")" />
+            </div>
+            <div>
+                <label><strong>Fecha Final</strong></label><br>
+                <input type="date" name="fechaFinal" class="form-control" value="@Model.FechaFinal?.ToString("yyyy-MM-dd")" />
+            </div>
+            <div style="display: flex; gap: 0.5rem;">
+                <button type="submit" class="btn btn-primary" style="flex: 1;">
+                    <i class="bi bi-search"></i> Buscar
+                </button>
+                <a href="/Cliente/Timbrados" class="btn btn-secondary" style="flex: 1; justify-content: center;">
+                    <i class="bi bi-arrow-clockwise"></i> Limpiar
+                </a>
             </div>
         </form>
     </div>
 
-    <!-- ── Tabla ── -->
-    <div class="ec-table-card">
-        <div class="ec-table-header">
-            <div class="ec-table-title">
-                <i class="bi bi-table"></i> Registro de timbrados
+    <!-- ── Tabla de Timbrados ── -->
+    <div class="card">
+        @if (Model.Rows != null && Model.Rows.Any())
+        {
+            <div style="margin-bottom: 1rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                <span style="background: #dbeafe; color: #1e3a8a; padding: 0.5rem 1rem; border-radius: 6px;">
+                    <strong>Resultados mostrados:</strong> @Model.Rows.Count()
+                </span>
+                <span style="background: #fee2e2; color: #7f1d1d; padding: 0.5rem 1rem; border-radius: 6px;">
+                    <strong>Canceladas:</strong> @Model.CanceladasCount
+                </span>
             </div>
-            <span class="ec-table-count">Mostrando @(Model.Rows?.Count() ?? 0) resultados</span>
-        </div>
-        <div class="ec-table-wrap">
-            <table class="ec-table tb-table">
-                <thead>
-                    <tr>
-                        <th style="width:40px;">Tenant</th>
-                        <th style="width:150px;">RFC Emisor</th>
-                        <th style="width:80px;">Origen</th>
-                        <th style="width:40px;">Tipo</th>
-                        <th style="width:40px;">Serie</th>
-                        <th style="width:40px;">Folio</th>
-                        <th style="width:200px;">UUID</th>
-                        <th>Mensaje MF</th>
-                        <th style="width:90px;">Saldo</th>
-                        <th style="width:155px;">Creado (UTC)</th>
-                        <th style="width:240px;" class="ec-th-center">Acciones</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @if (Model.Rows == null || !Model.Rows.Any())
-                    {
+
+            <div class="table-container">
+                <table>
+                    <thead>
                         <tr>
-                            <td colspan="10">
-                                <div class="ec-empty">
-                                    <i class="bi bi-inbox ec-empty-icon"></i>
-                                    <h5>No se encontraron timbrados</h5>
-                                    <p>Ajusta los filtros o selecciona otro rango de fechas.</p>
-                                </div>
-                            </td>
+                            <th>Tenant</th>
+                            <th>RFC Emisor</th>
+                            <th>Tipo</th>
+                            <th>Serie</th>
+                            <th>Folio</th>
+                            <th>UUID</th>
+                            <th>Receptor</th>
+                            <th>Mensaje MF</th>
+                            <th>Total</th>
+                            <th>Saldo</th>
+                            <th>Creado (UTC)</th>
+                            <th style="text-align: center;">Acciones</th>
                         </tr>
-                    }
-                    else
-                    {
-                        foreach (var r in Model.Rows)
+                    </thead>
+                    <tbody>
+                        @foreach (var r in Model.Rows)
                         {
-                            <tr class="ec-row @(r.Cancelada ? "tb-row-cancel" : "")">
-                                <td><span class="ec-tenant">@r.TenantId</span></td>
-                                <td><code class="ec-rfc" title="@r.RfcEmisor">@r.RfcEmisor</code></td>
+                            <tr class="@(r.Cancelada ? "row-cancelada" : "")">
+                                <td>@r.TenantId</td>
+                                <td><strong>@r.RfcEmisor</strong></td>
+                                <td>@(string.IsNullOrWhiteSpace(r.TipoDeComprobante) ? "N/A" : r.TipoDeComprobante)</td>
+                                <td>@(string.IsNullOrWhiteSpace(r.Serie) ? "-" : r.Serie)</td>
+                                <td>@(string.IsNullOrWhiteSpace(r.Folio) ? "-" : r.Folio)</td>
+                                <td class="uuid-cell"><code title="@r.Uuid">@r.Uuid</code></td>
                                 <td>
-                                    @if (!string.IsNullOrWhiteSpace(r.Origen))
-                                    {
-                                        <span class="tb-pill tb-pill-mid">@r.Origen</span>
-                                    }
-                                    else
-                                    {
-                                        <span class="ec-na">N/A</span>
-                                    }
-                                </td>
-                                <td>
-                                    @if (!string.IsNullOrWhiteSpace(r.TipoDeComprobante))
-                                    {
-                                        <span class="tb-pill tb-pill-ok">@r.TipoDeComprobante</span>
-                                    }
-                                    else
-                                    {
-                                        <span class="ec-na">N/A</span>
-                                    }
-                                </td>
-                                <td><span class="tb-plain">@(string.IsNullOrWhiteSpace(r.Serie) ? "-" : r.Serie)</span></td>
-                                <td><span class="tb-plain">@(string.IsNullOrWhiteSpace(r.Folio) ? "-" : r.Folio)</span></td>
-                                <td><code class="ec-rfc tb-uuid" title="@r.Uuid">@r.Uuid</code></td>
-                                <td>
-                                    <div class="ec-message" title="@r.MensajeMf">@r.MensajeMf</div>
-                                </td>
-                                <td>
-                                    @if (r.Saldo.HasValue)
-                                    {
-                                        <span class="tb-pill tb-pill-mid">@r.Saldo.Value.ToString("N2")</span>
-                                    }
-                                    else
-                                    {
-                                        <span class="ec-na">N/A</span>
-                                    }
-                                </td>
-                                <td>
-                                    <span class="ec-time">
-                                        <i class="bi bi-clock"></i>
-                                        @r.CreatedUtc.ToString("yyyy-MM-dd HH:mm:ss")
+                                    <span title="@r.NombreReceptor" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; display: block;">
+                                        @(string.IsNullOrWhiteSpace(r.NombreReceptor) ? "N/A" : r.NombreReceptor)
                                     </span>
                                 </td>
-                                <td class="ec-td-center">
-                                    <a class="ec-btn-action"
-                                       href="/Cliente/TimbradoDetalle/@r.Id">
-                                        <i class="bi bi-eye"></i> Detalle
+                                <td>
+                                    <span title="@r.MensajeMf" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; display: block;">
+                                        @r.MensajeMf
+                                    </span>
+                                </td>
+                                <td style="white-space: nowrap;"><strong>@(r.Total?.ToString("N2") ?? "N/A")</strong></td>
+                                <td>@(r.Saldo?.ToString("N2") ?? "N/A")</td>
+                                <td style="white-space: nowrap;">@r.CreatedUtc.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                                <td style="text-align: center; white-space: nowrap;">
+                                    <a class="btn btn-info btn-sm-action" href="/Cliente/TimbradoDetalle/@r.Id" title="Ver detalle">
+                                        <i class="bi bi-eye"></i>
+                                    </a>
+                                    <a class="btn btn-primary btn-sm-action" href="/Cliente/Timbrados?handler=Pdf&id=@r.Id" title="Descargar PDF">
+                                        <i class="bi bi-file-earmark-pdf"></i>
                                     </a>
                                     <button type="button"
-                                            class="ec-btn-action"
+                                            class="btn btn-secondary btn-sm-action"
                                             data-id="@r.Id"
                                             data-uuid="@r.Uuid"
                                             data-rfc="@r.RfcEmisor"
                                             onclick="consultarEstatusSat(this)"
                                             title="Consultar estado SAT">
-                                        <i class="bi bi-shield-check"></i> Estatus SAT
+                                        <i class="bi bi-shield-check"></i>
                                     </button>
                                     @if (!r.Cancelada && r.MensajeMf != null)
                                     {
                                         <button type="button"
-                                                class="ec-btn-action ec-btn-danger"
+                                                class="btn btn-danger btn-sm-action"
                                                 data-id="@r.Id"
                                                 data-uuid="@r.Uuid"
                                                 data-rfc="@r.RfcEmisor"
-                                                onclick="abrirModalCancelar(this)">
-                                            <i class="bi bi-x-circle"></i> Cancelar
+                                                onclick="abrirModalCancelar(this)"
+                                                title="Cancelar CFDI">
+                                            <i class="bi bi-x-circle"></i>
                                         </button>
                                     }
                                 </td>
                             </tr>
                         }
-                    }
-                </tbody>
-            </table>
-        </div>
-
-        <!-- ── Paginación ── -->
-        @if (Model.TotalPages > 1)
-        {
-            <div class="tb-pagination">
-                <span class="tb-page-info">
-                    Página <strong>@Model.Page</strong> de <strong>@Model.TotalPages</strong> • @Model.PageSize por página
-                </span>
-                <div class="tb-page-btns">
-                    <a class="tb-page-btn @(!Model.HasPrev ? "tb-page-btn-disabled" : "")"
-                       href="@(Model.HasPrev ? $"?tenantId={Model.TenantId}&rfcEmisor={Model.RfcEmisor}&uuid={Model.Uuid}&folio={Model.Folio}&fechaInicio={Model.FechaInicio?.ToString("yyyy-MM-dd")}&fechaFinal={Model.FechaFinal?.ToString("yyyy-MM-dd")}&page={Model.Page - 1}&pageSize={Model.PageSize}" : "#")">
-                        «
-                    </a>
-                    @{
-                        var start = Math.Max(1, Model.Page - 3);
-                        var end = Math.Min(Model.TotalPages, start + 6);
-                        start = Math.Max(1, end - 6);
-                    }
-                    @for (int p = start; p <= end; p++)
-                    {
-                        <a class="tb-page-btn @(p == Model.Page ? "tb-page-btn-active" : "")"
-                           href="?tenantId=@Model.TenantId&rfcEmisor=@Model.RfcEmisor&uuid=@Model.Uuid&folio=@Model.Folio&fechaInicio=@Model.FechaInicio?.ToString("yyyy-MM-dd")&fechaFinal=@Model.FechaFinal?.ToString("yyyy-MM-dd")&page=@p&pageSize=@Model.PageSize">
-                            @p
-                        </a>
-                    }
-                    <a class="tb-page-btn @(!Model.HasNext ? "tb-page-btn-disabled" : "")"
-                       href="@(Model.HasNext ? $"?tenantId={Model.TenantId}&rfcEmisor={Model.RfcEmisor}&uuid={Model.Uuid}&folio={Model.Folio}&fechaInicio={Model.FechaInicio?.ToString("yyyy-MM-dd")}&fechaFinal={Model.FechaFinal?.ToString("yyyy-MM-dd")}&page={Model.Page + 1}&pageSize={Model.PageSize}" : "#")">
-                        »
-                    </a>
-                </div>
+                    </tbody>
+                </table>
             </div>
+
+            <div style="margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--color-border);">
+                <small><strong>Total:</strong> @Model.Rows.Count() registros mostrados</small>
+            </div>
+
+            <!-- ── Paginación ── -->
+            @if (Model.TotalPages > 1)
+            {
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-top: 1rem;">
+                    <small>
+                        Página <strong>@Model.Page</strong> de <strong>@Model.TotalPages</strong> • @Model.PageSize por página
+                    </small>
+                    <div style="display: flex; gap: 0.25rem;">
+                        <a class="btn btn-secondary btn-sm-action @(!Model.HasPrev ? "disabled" : "")"
+                           href="@(Model.HasPrev ? $"?tenantId={Model.TenantId}&rfcEmisor={Model.RfcEmisor}&uuid={Model.Uuid}&folio={Model.Folio}&fechaInicio={Model.FechaInicio?.ToString("yyyy-MM-dd")}&fechaFinal={Model.FechaFinal?.ToString("yyyy-MM-dd")}&page={Model.Page - 1}&pageSize={Model.PageSize}" : "#")">
+                            «
+                        </a>
+                        @{
+                            var start = Math.Max(1, Model.Page - 3);
+                            var end = Math.Min(Model.TotalPages, start + 6);
+                            start = Math.Max(1, end - 6);
+                        }
+                        @for (int p = start; p <= end; p++)
+                        {
+                            <a class="btn @(p == Model.Page ? "btn-primary" : "btn-secondary") btn-sm-action"
+                               href="?tenantId=@Model.TenantId&rfcEmisor=@Model.RfcEmisor&uuid=@Model.Uuid&folio=@Model.Folio&fechaInicio=@Model.FechaInicio?.ToString("yyyy-MM-dd")&fechaFinal=@Model.FechaFinal?.ToString("yyyy-MM-dd")&page=@p&pageSize=@Model.PageSize">
+                                @p
+                            </a>
+                        }
+                        <a class="btn btn-secondary btn-sm-action @(!Model.HasNext ? "disabled" : "")"
+                           href="@(Model.HasNext ? $"?tenantId={Model.TenantId}&rfcEmisor={Model.RfcEmisor}&uuid={Model.Uuid}&folio={Model.Folio}&fechaInicio={Model.FechaInicio?.ToString("yyyy-MM-dd")}&fechaFinal={Model.FechaFinal?.ToString("yyyy-MM-dd")}&page={Model.Page + 1}&pageSize={Model.PageSize}" : "#")">
+                            »
+                        </a>
+                    </div>
+                </div>
+            }
+        }
+        else
+        {
+            <p style="color: var(--color-text); opacity: 0.7; text-align: center; padding: 2rem;">
+                <i class="bi bi-inbox" style="font-size: 2rem; opacity: 0.5;"></i><br>
+                No se encontraron timbrados. Ajusta los filtros o selecciona otro rango de fechas.
+            </p>
         }
     </div>
 </div>
@@ -410,21 +311,190 @@
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<style>
+    .container-fluid {
+        max-width: 100%;
+        padding: 0;
+    }
+
+    .uuid-cell code {
+        display: inline-block;
+        max-width: 110px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        vertical-align: middle;
+    }
+
+    h1 {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        margin-bottom: 2rem;
+        font-size: 1.75rem;
+    }
+
+    h3 {
+        margin: 0 0 1rem 0;
+        font-size: 1.1rem;
+    }
+
+    .card {
+        background: white;
+        border: 1px solid var(--color-border);
+        border-radius: 8px;
+        padding: 1.5rem;
+        margin-bottom: 1.5rem;
+    }
+
+    body[data-theme="dark"] .card {
+        background: #1f2937;
+    }
+
+    .form-control {
+        padding: 0.5rem;
+        border: 1px solid var(--color-border);
+        border-radius: 6px;
+        background: white;
+        color: var(--color-text);
+        width: 100%;
+    }
+
+    body[data-theme="dark"] .form-control {
+        background: #374151;
+        border-color: #4b5563;
+    }
+
+    code {
+        background: var(--color-bg);
+        padding: 0.2rem 0.4rem;
+        border-radius: 3px;
+        font-family: monospace;
+        font-size: 0.85rem;
+    }
+
+    .btn {
+        padding: 0.5rem 1rem;
+        border: none;
+        border-radius: 6px;
+        cursor: pointer;
+        font-size: 0.95rem;
+        transition: all 0.2s;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        text-decoration: none;
+    }
+
+    .btn-primary {
+        background: var(--color-primary);
+        color: white;
+    }
+
+    .btn-primary:hover {
+        background: var(--color-primary-dark);
+        color: white;
+    }
+
+    .btn-secondary {
+        background: #6b7280;
+        color: white;
+    }
+
+    .btn-secondary:hover {
+        background: #4b5563;
+        color: white;
+    }
+
+    .btn-info {
+        background: #0ea5e9;
+        color: white;
+    }
+
+    .btn-info:hover {
+        background: #0284c7;
+        color: white;
+    }
+
+    .btn-danger {
+        background: #ef4444;
+        color: white;
+    }
+
+    .btn-danger:hover {
+        background: #dc2626;
+        color: white;
+    }
+
+    .btn-sm-action {
+        padding: 0.25rem 0.5rem;
+        font-size: 0.85rem;
+        margin: 0.1rem;
+    }
+
+    .btn-sm-action.disabled {
+        opacity: 0.4;
+        pointer-events: none;
+    }
+
+    .table-container {
+        overflow-x: auto;
+    }
+
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.95rem;
+    }
+
+    table thead {
+        background: var(--color-bg);
+    }
+
+    body[data-theme="dark"] table thead {
+        background: #111827;
+    }
+
+    table th {
+        padding: 0.75rem;
+        text-align: left;
+        font-weight: 600;
+        border-bottom: 2px solid var(--color-border);
+    }
+
+    table td {
+        padding: 0.75rem;
+        border-bottom: 1px solid var(--color-border);
+    }
+
+    table tbody tr:hover {
+        background: rgba(102, 126, 234, 0.05);
+    }
+
+    body[data-theme="dark"] table tbody tr:hover {
+        background: rgba(102, 126, 234, 0.1);
+    }
+
+    tr.row-cancelada td {
+        background: #fef2f2;
+        text-decoration: line-through;
+        text-decoration-color: rgba(239, 68, 68, 0.4);
+    }
+
+    body[data-theme="dark"] tr.row-cancelada td {
+        background: rgba(239, 68, 68, 0.08);
+    }
+
+    /* Los modales de Bootstrap no deben heredar los estilos de tabla de arriba */
+    .modal table th,
+    .modal table td {
+        border: none;
+        padding: 0.35rem 0.5rem;
+    }
+</style>
 
 @section Scripts {
     <script>
-        // ── Animación de filas ──
-        document.querySelectorAll('.ec-row').forEach((row, i) => {
-            row.style.opacity = '0';
-            row.style.transform = 'translateY(8px)';
-            setTimeout(() => {
-                row.style.transition = 'all 0.35s ease';
-                row.style.opacity = '1';
-                row.style.transform = 'translateY(0)';
-            }, i * 35);
-        });
-
         // ── Abrir modal de cancelación ──
         function abrirModalCancelar(btn) {
             const id = btn.getAttribute('data-id');
@@ -433,7 +503,6 @@
             document.getElementById('cancelPruebaId').value = id;
             document.getElementById('cancelPruebaUuid').textContent = uuid;
             document.getElementById('cancelPruebaRfc').textContent = rfc;
-            // El form ya tiene el action correcto configurado
             const modal = new bootstrap.Modal(document.getElementById('modalCancelarPrueba'));
             modal.show();
         }

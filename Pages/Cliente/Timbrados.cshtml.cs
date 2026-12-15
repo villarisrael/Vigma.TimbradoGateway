@@ -6,6 +6,7 @@ using MySqlConnector;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Xml.Linq;
 using System.Threading.Tasks;
 using Vigma.TimbradoGateway.Services;
 
@@ -16,11 +17,13 @@ namespace Vigma.TimbradoGateway.Pages.Cliente
     {
         private readonly IClienteScopeService _clienteScope;
         private readonly string _connectionString;
+        private readonly FacturaPdfService _pdfSvc;
 
-        public TimbradosModel(IClienteScopeService clienteScope, IConfiguration config)
+        public TimbradosModel(IClienteScopeService clienteScope, IConfiguration config, FacturaPdfService pdfSvc)
         {
             _clienteScope = clienteScope;
             _connectionString = config.GetConnectionString("MySql") ?? "";
+            _pdfSvc = pdfSvc;
         }
 
         // ────────────────────────────────────────────────────────────────
@@ -59,12 +62,12 @@ namespace Vigma.TimbradoGateway.Pages.Cliente
             {
                 var allowedTenantIds = _clienteScope.GetAllowedTenantIds(User);
 
-                // Obtener UUID del timbrado
+                // Obtener UUID, xmltimbrado del timbrado
                 using var cn = new MySqlConnection(_connectionString);
                 cn.Open();
 
                 using var cmd = cn.CreateCommand();
-                cmd.CommandText = "SELECT uuid, tenantid FROM timbrado_ok_log WHERE id = @id LIMIT 1;";
+                cmd.CommandText = "SELECT uuid, tenantid, xmltimbrado FROM timbrado_ok_log WHERE id = @id LIMIT 1;";
                 cmd.Parameters.AddWithValue("@id", id);
 
                 using var rd = cmd.ExecuteReader();
@@ -73,12 +76,54 @@ namespace Vigma.TimbradoGateway.Pages.Cliente
 
                 var uuid = rd[0]?.ToString() ?? "";
                 var tenantId = rd.GetInt64(1);
+                var xmlTimbrado = rd[2] == DBNull.Value ? null : rd[2]?.ToString();
 
                 // Verificar permisos
                 if (!allowedTenantIds.Contains(tenantId))
                     return new JsonResult(new { success = false, error = "No tienes acceso a este timbrado" });
 
-                // Por ahora, devolver mensaje simple
+                // Extraer datos del XML
+                string rfcEmisor = "N/A";
+                string rfcReceptor = "N/A";
+                string total = "N/A";
+
+                if (!string.IsNullOrWhiteSpace(xmlTimbrado))
+                {
+                    try
+                    {
+                        var doc = XDocument.Parse(xmlTimbrado);
+
+                        // Comprobante
+                        var comp = doc.Descendants()
+                                      .FirstOrDefault(e => e.Name.LocalName.Equals("Comprobante", StringComparison.OrdinalIgnoreCase));
+                        if (comp != null)
+                        {
+                            total = comp.Attribute("Total")?.Value ?? "N/A";
+                        }
+
+                        // Emisor
+                        var emisor = doc.Descendants()
+                                        .FirstOrDefault(e => e.Name.LocalName.Equals("Emisor", StringComparison.OrdinalIgnoreCase));
+                        if (emisor != null)
+                        {
+                            rfcEmisor = emisor.Attribute("Rfc")?.Value ?? "N/A";
+                        }
+
+                        // Receptor
+                        var receptor = doc.Descendants()
+                                          .FirstOrDefault(e => e.Name.LocalName.Equals("Receptor", StringComparison.OrdinalIgnoreCase));
+                        if (receptor != null)
+                        {
+                            rfcReceptor = receptor.Attribute("Rfc")?.Value ?? "N/A";
+                        }
+                    }
+                    catch
+                    {
+                        // Si el XML está malformado, mantener los valores por defecto
+                    }
+                }
+
+                // Devolver datos obtenidos del XML
                 return new JsonResult(new
                 {
                     success = true,
@@ -92,9 +137,9 @@ namespace Vigma.TimbradoGateway.Pages.Cliente
                     contexto = new
                     {
                         uuid = uuid,
-                        rfcEmisor = "N/A",
-                        rfcReceptor = "N/A",
-                        total = "N/A",
+                        rfcEmisor = rfcEmisor,
+                        rfcReceptor = rfcReceptor,
+                        total = total,
                         ambiente = "Producción"
                     }
                 });
@@ -102,6 +147,68 @@ namespace Vigma.TimbradoGateway.Pages.Cliente
             catch (Exception ex)
             {
                 return new JsonResult(new { success = false, error = ex.Message });
+            }
+        }
+
+       
+        public IActionResult OnGetPdf(long id)
+        {
+            try
+            {
+                var allowedTenantIds = _clienteScope.GetAllowedTenantIds(User);
+
+                using var cn = new MySqlConnection(_connectionString);
+                cn.Open();
+
+                Vigma.TimbradoGateway.ViewModels.Timbrados.TimbradoDetalleVM? vm = null;
+                long tenantId = 0;
+
+                using (var cmd = cn.CreateCommand())
+                {
+                    cmd.CommandText = @"
+                        SELECT tenantid, uuid, xmltimbrado, cancelada, adicionales
+                        FROM timbrado_ok_log
+                        WHERE id = @id
+                        LIMIT 1;";
+                    cmd.Parameters.AddWithValue("@id", id);
+
+                    using var rd = cmd.ExecuteReader();
+                    if (!rd.Read()) return NotFound();
+
+                    tenantId = rd.GetInt64("tenantid");
+
+                    // Verificar que el timbrado pertenezca a un tenant del cliente
+                    if (!allowedTenantIds.Contains(tenantId)) return Forbid();
+
+                    vm = new Vigma.TimbradoGateway.ViewModels.Timbrados.TimbradoDetalleVM
+                    {
+                        Id = id,
+                        TenantId = tenantId,
+                        Uuid = rd["uuid"]?.ToString() ?? "",
+                        XmlTimbrado = rd["xmltimbrado"] == DBNull.Value ? null : rd["xmltimbrado"]?.ToString(),
+                        Cancelada = Convert.ToBoolean(rd["cancelada"]),
+                        Adicionales = rd["adicionales"] == DBNull.Value ? null : rd["adicionales"]?.ToString()
+                    };
+                }
+
+                // Logo del tenant (igual que en TimbradosController.ObtenerLogoPath)
+                string? logoRelPath = null;
+                using (var cmdLogo = cn.CreateCommand())
+                {
+                    cmdLogo.CommandText = "SELECT logo_path FROM tenants WHERE id = @id LIMIT 1;";
+                    cmdLogo.Parameters.AddWithValue("@id", tenantId);
+                    var result = cmdLogo.ExecuteScalar();
+                    logoRelPath = result == DBNull.Value || result == null ? null : result.ToString();
+                }
+
+                var bytes = _pdfSvc.GenerarPdf(vm, logoRelPath);
+                var uuid = string.IsNullOrWhiteSpace(vm.Uuid) ? id.ToString() : vm.Uuid;
+                return File(bytes, "application/pdf", $"Factura_{uuid}.pdf");
+            }
+            catch (Exception ex)
+            {
+                TempData["Error"] = $"No se pudo generar el PDF: {ex.Message}";
+                return RedirectToPage();
             }
         }
 
@@ -268,14 +375,15 @@ namespace Vigma.TimbradoGateway.Pages.Cliente
                     tenantid,
                     rfcemisor,
                     origen,
-                    tipodecomprobante,
+                    tipo_de_comprobante AS tipodecomprobante,
                     serie,
                     folio,
                     uuid,
                     mensaje_mf,
                     cancelada,
                     saldo,
-                    created_utc
+                    created_utc,
+                    xmltimbrado
                 FROM timbrado_ok_log
                 WHERE tenantid IN (" + string.Join(",", allowedTenantIds) + @")
             ");
@@ -350,8 +458,14 @@ namespace Vigma.TimbradoGateway.Pages.Cliente
             using var rd = cmd.ExecuteReader();
             while (rd.Read())
             {
+                var xml = rd["xmltimbrado"] == DBNull.Value ? null : rd["xmltimbrado"]?.ToString();
+                var (nombreReceptor, totalCfdi) =
+                    Vigma.TimbradoGateway.ViewModels.Timbrados.TimbradoXmlMin.ExtraerReceptorYTotal(xml);
+
                 rows.Add(new TimbradoRowVM
                 {
+                    NombreReceptor = nombreReceptor,
+                    Total = totalCfdi,
                     Id = rd.GetInt64("id"),
                     TenantId = rd.GetInt64("tenantid"),
                     RfcEmisor = rd["rfcemisor"]?.ToString() ?? "",
@@ -387,6 +501,8 @@ namespace Vigma.TimbradoGateway.Pages.Cliente
         public string? MensajeMf { get; set; }
         public bool Cancelada { get; set; }
         public decimal? Saldo { get; set; }
+        public string? NombreReceptor { get; set; }
+        public decimal? Total { get; set; }
         public DateTime CreatedUtc { get; set; }
     }
 }

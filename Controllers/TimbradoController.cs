@@ -99,6 +99,7 @@ public class TimbradoController : ControllerBase
             var resp = await _svc.TimbrarDesdeIniAsync(apiKey, req.ini,adicionales, ct);
             return Ok(resp);
         }
+        catch (TenantSuspendidoException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { ok = false, codigo = TenantSuspendidoException.Codigo, mensaje = ex.Message }); }
         catch (UnauthorizedAccessException ex) { return Unauthorized(new { ok = false, mensaje = ex.Message }); }
         catch (ArgumentException ex) { return BadRequest(new { ok = false, mensaje = ex.Message }); }
         catch (Exception ex) { return StatusCode(500, new { ok = false, mensaje = ex.Message }); }
@@ -119,6 +120,7 @@ public class TimbradoController : ControllerBase
             var resp = await _svc.TimbrarDesdeIniJsonAsync(apiKey, req.ini, adicionales, ct );
             return Ok(resp);
         }
+        catch (TenantSuspendidoException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { ok = false, codigo = TenantSuspendidoException.Codigo, mensaje = ex.Message }); }
         catch (UnauthorizedAccessException ex) { return Unauthorized(new { ok = false, mensaje = ex.Message }); }
         catch (ArgumentException ex) { return BadRequest(new { ok = false, mensaje = ex.Message }); }
         catch (Exception ex) { return StatusCode(500, new { ok = false, mensaje = ex.Message }); }
@@ -146,6 +148,7 @@ public class TimbradoController : ControllerBase
             var resp = await _svc.TimbrarDesdeJsonAsync(apiKey, req.json, adicionales, ct);
             return Ok(resp);
         }
+        catch (TenantSuspendidoException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { ok = false, codigo = TenantSuspendidoException.Codigo, mensaje = ex.Message }); }
         catch (UnauthorizedAccessException ex) { return Unauthorized(new { ok = false, mensaje = ex.Message }); }
         catch (ArgumentException ex)           { return BadRequest(new { ok = false, mensaje = ex.Message }); }
         catch (Exception ex)                   { return StatusCode(500, new { ok = false, mensaje = ex.Message }); }
@@ -158,7 +161,7 @@ public class TimbradoController : ControllerBase
     /// POST /v1/timbrar/xml
     /// El cliente manda el CFDI XML sin el atributo Sello.
     /// El gateway lee el keyPEM del tenant y delega sellado+timbrado a FacturaLO PLUS.
-    /// Solo disponible para tenants con pac_proveedor = 'facturalo'.
+    /// Siempre timbra con FacturaLO PLUS, sin importar el pac_proveedor del tenant (requiere API Key de FacturaLO).
     /// </summary>
     [HttpPost("xml")]
     public async Task<IActionResult> TimbrarDesdeXml([FromBody] TimbradoXmlRequest? req, CancellationToken ct)
@@ -177,6 +180,7 @@ public class TimbradoController : ControllerBase
             var resp = await _svc.TimbrarDesdeXmlAsync(apiKey, req.xml, adicionales, ct);
             return Ok(resp);
         }
+        catch (TenantSuspendidoException ex) { return StatusCode(StatusCodes.Status403Forbidden, new { ok = false, codigo = TenantSuspendidoException.Codigo, mensaje = ex.Message }); }
         catch (UnauthorizedAccessException ex)  { return Unauthorized(new { ok = false, mensaje = ex.Message }); }
         catch (ArgumentException ex)             { return BadRequest(new { ok = false, mensaje = ex.Message }); }
         catch (InvalidOperationException ex)     { return BadRequest(new { ok = false, mensaje = ex.Message }); }
