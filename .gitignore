@@ -365,3 +365,11 @@ FodyWeavers.xsd
 # Secrets / credenciales locales
 firebase-service-account.json
 appsettings.json
+/Pages/Cliente/.fuse_hidden0000001a00000002
+/Pages/Cliente/.fuse_hidden0000001a00000003
+/Pages/Cliente/.fuse_hidden0000001c00000003
+/Pages/Cliente/.fuse_hidden0000001c00000004
+/wwwroot/logos/tenant_11.png.old
+/wwwroot/logos/tenant_3.jpeg.old
+/wwwroot/logos/tenant_4.jpg.old
+/Controllers/.fuse_hidden0000001700000001
